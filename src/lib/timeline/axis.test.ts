@@ -1,7 +1,14 @@
 import { expect, test } from "vitest"
 import { createAxis, pixelsToUnits, unitsToPixels, visibleAxisRange, zoomAxis } from "./axis"
 import { createScale, pixelsToSeconds, secondsToPixels, visibleRange, zoomScale } from "./scale"
-import { createAxis as createAxisFromBarrel } from "./index"
+import {
+	createAxis as createAxisFromBarrel,
+	pixelsToUnits as pixelsToUnitsFromBarrel,
+	unitsToPixels as unitsToPixelsFromBarrel,
+	visibleAxisRange as visibleAxisRangeFromBarrel,
+	zoomAxis as zoomAxisFromBarrel
+} from "./index"
+import type { Axis, AxisRange } from "./index"
 
 test("an axis builds with a default origin of zero", () => {
 	expect(createAxis(4)).toEqual({ pixelsPerUnit: 4, origin: 0 })
@@ -98,6 +105,11 @@ test("axis geometry matches time geometry over the same cases", () => {
 })
 
 test("the barrel exports the axis API", () => {
-	const axis = createAxisFromBarrel(4, 10)
-	expect(unitsToPixels(13, axis)).toBe(12)
+	const axis: Axis = createAxisFromBarrel(4, 10)
+	const zoomed: Axis = zoomAxisFromBarrel(axis, 2, 13)
+	const range: AxisRange = visibleAxisRangeFromBarrel(axis, 20)
+	expect(unitsToPixelsFromBarrel(13, axis)).toBe(12)
+	expect(pixelsToUnitsFromBarrel(12, axis)).toBe(13)
+	expect(zoomed).toEqual({ pixelsPerUnit: 8, origin: 11.5 })
+	expect(range).toEqual({ start: 10, end: 15 })
 })
