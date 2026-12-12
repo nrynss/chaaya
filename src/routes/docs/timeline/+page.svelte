@@ -100,6 +100,7 @@
 <main data-testid="docs-timeline">
 	<h1>timeline</h1>
 	<p>A timeline maps seconds to pixels under zoom and scroll. One scale holds the density and the offset, and pure functions map both ways and choose ruler ticks. A ruler, tracks, and a playhead read that one source.</p>
+	<p>The same geometry maps caller units such as document offsets or sample indices. Create an axis with <code>createAxis(4, 10)</code>. Offset 13 reads 12 pixels. Zooming by 2 about 13 moves the origin to 11.5. Offset 13 still reads 12 pixels. The origin, the anchor, and the range use caller units. Density uses pixels per unit. The viewport width uses pixels.</p>
 	<p>A segment moves and resizes against snap targets. Bounds, a minimum length, and neighbours constrain every edit, and each edit names the target it snapped to.</p>
 	<p>A handle turns any element into an edge or body control. It drags with pointer capture, cancels with Escape, and nudges with arrow keys. Shift steps coarsely and Alt steps finely. It draws nothing, and it carries the role, the value, and the spoken time.</p>
 	<p><code>TimelineScale</code> imports no framework. It notifies once per change, so a Svelte view wraps it in <code>reactive</code> from <code>@nrynss/chaaya/svelte</code>. A scale read without the wrapper renders once and never updates.</p>

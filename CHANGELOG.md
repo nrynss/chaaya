@@ -11,6 +11,11 @@ Work merged since the last tag sits under Unreleased.
   event. A positive limit keeps the last N accepted events. Zero keeps an
   empty list and still calls `onFrame` for each accepted event. A negative,
   fractional or unsafe limit throws `RangeError` at creation.
+- Unit-independent axis geometry on `@nrynss/chaaya/timeline`. `createAxis`
+  maps caller units such as document offsets to pixels under zoom and
+  scroll. `unitsToPixels`, `pixelsToUnits`, `visibleAxisRange` and `zoomAxis`
+  share the time scale helpers. The seconds API keeps its names, its shapes
+  and its validation.
 
 ## 0.6.0 - 2026-11-04 (tag `v0.6.0`)
 

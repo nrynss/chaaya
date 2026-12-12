@@ -59,6 +59,8 @@ The player, the recorder, the stream player, the clip scheduler, and the live le
 
 `@nrynss/chaaya/timeline` maps seconds to pixels under zoom and scroll, with ruler ticks for a target spacing. Edit maths moves and resizes a segment against snap targets, inside bounds, above a minimum length, and clear of neighbours. `timelineHandle` turns any element into an edge or body handle with pointer drag, Escape to cancel, and arrow keys with coarse and fine steps. It draws nothing. `TimelineScale` imports no framework. It extends `Notifier` from `@nrynss/chaaya/core` and notifies once per change, so a Svelte view wraps it in `reactive` from `@nrynss/chaaya/svelte`.
 
+The same geometry serves caller units through `createAxis`. An axis at 4 pixels per unit with origin 10 maps offset 13 to pixel 12. Zooming that axis by 2 about 13 keeps that pixel and moves the origin to 11.5. The origin, the anchor, and the visible range are in caller units. The density is in pixels per unit and the viewport width is in pixels.
+
 ## Still image capture
 
 `@nrynss/chaaya/capture` opens the camera through `CameraSession`, with permission phases, lens switching, and an unmirrored grab on a caller supplied video element. `prepareImage` applies EXIF orientation so the pixels stand upright, scales the long side to a cap, and re-encodes without EXIF. One capture seam covers a live session, a file picker, and a native backend. The prepared blob enters the one-shot upload path unchanged.
