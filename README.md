@@ -170,7 +170,7 @@ Published as `@nrynss/chaaya`.
   TranscriptFollower that binds the words to playback. The editor and the
   follower are observables. `follower.attach()` subscribes to the clock and
   returns its teardown.
-- `@nrynss/chaaya/timeline`: seconds to pixels under zoom and scroll with
+- `@nrynss/chaaya/timeline`: seconds and caller units to pixels under zoom and scroll with
   ruler ticks, segment move and resize against snap targets, and the handle
   that turns any element into a keyboard operable edge or body control. `TimelineScale` is an observable with no framework import. A Svelte
   view reads it through `reactive(new TimelineScale())`.

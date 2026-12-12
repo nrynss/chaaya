@@ -5,6 +5,15 @@
  * which keeps the browser wrappers thin and the assertions exact.
  */
 
+import {
+	assertFinite,
+	assertFinitePositive,
+	forwardOnAxis,
+	inverseOnAxis,
+	visibleRangeOnAxis,
+	zoomOnAxis
+} from "./axis.js"
+
 /** How a timeline maps seconds onto pixels. */
 export interface TimeScale {
 	/** How many pixels one second covers. It stays finite and positive. */
@@ -26,12 +35,8 @@ export interface VisibleRange {
  * finite scroll throws, so no later mapping divides by zero or drifts.
  */
 export function createScale(pixelsPerSecond: number, scrollSeconds = 0): TimeScale {
-	if (!(pixelsPerSecond > 0) || !Number.isFinite(pixelsPerSecond)) {
-		throw new RangeError(`density ${pixelsPerSecond} must be finite and positive`)
-	}
-	if (!Number.isFinite(scrollSeconds)) {
-		throw new RangeError(`scroll ${scrollSeconds} must be finite`)
-	}
+	assertFinitePositive(pixelsPerSecond, "density")
+	assertFinite(scrollSeconds, "scroll")
 	return { pixelsPerSecond, scrollSeconds }
 }
 
@@ -40,7 +45,7 @@ export function createScale(pixelsPerSecond: number, scrollSeconds = 0): TimeSca
  * seconds read right of it, so a consumer positions one source of truth.
  */
 export function secondsToPixels(time: number, scale: TimeScale): number {
-	return (time - scale.scrollSeconds) * scale.pixelsPerSecond
+	return forwardOnAxis(time, scale.pixelsPerSecond, scale.scrollSeconds)
 }
 
 /**
@@ -48,7 +53,7 @@ export function secondsToPixels(time: number, scale: TimeScale): number {
  * pointer offset turns back into seconds without a second rounding.
  */
 export function pixelsToSeconds(pixels: number, scale: TimeScale): number {
-	return pixels / scale.pixelsPerSecond + scale.scrollSeconds
+	return inverseOnAxis(pixels, scale.pixelsPerSecond, scale.scrollSeconds)
 }
 
 /**
@@ -56,13 +61,7 @@ export function pixelsToSeconds(pixels: number, scale: TimeScale): number {
  * reads an empty range at the scroll, so a hidden timeline shows nothing.
  */
 export function visibleRange(scale: TimeScale, viewportPixels: number): VisibleRange {
-	if (!(viewportPixels > 0)) {
-		return { start: scale.scrollSeconds, end: scale.scrollSeconds }
-	}
-	return {
-		start: scale.scrollSeconds,
-		end: scale.scrollSeconds + viewportPixels / scale.pixelsPerSecond
-	}
+	return visibleRangeOnAxis(scale.pixelsPerSecond, scale.scrollSeconds, viewportPixels)
 }
 
 /**
@@ -71,15 +70,8 @@ export function visibleRange(scale: TimeScale, viewportPixels: number): VisibleR
  * same scale back. A non finite or non positive factor throws.
  */
 export function zoomScale(scale: TimeScale, factor: number, anchorTime: number): TimeScale {
-	if (!(factor > 0) || !Number.isFinite(factor)) {
-		throw new RangeError(`factor ${factor} must be finite and positive`)
-	}
-	if (!Number.isFinite(anchorTime)) {
-		throw new RangeError(`anchor ${anchorTime} must be finite`)
-	}
-	const pixelsPerSecond = scale.pixelsPerSecond * factor
-	const scrollSeconds = anchorTime - (anchorTime - scale.scrollSeconds) / factor
-	return { pixelsPerSecond, scrollSeconds }
+	const axis = zoomOnAxis(scale.pixelsPerSecond, scale.scrollSeconds, factor, anchorTime)
+	return { pixelsPerSecond: axis.pixelsPerUnit, scrollSeconds: axis.origin }
 }
 
 /** Read ruler ticks for a span and a target spacing. */
@@ -105,12 +97,8 @@ export function chooseTicks(
 	targetSpacingPixels: number,
 	pixelsPerSecond: number
 ): number[] {
-	if (!(pixelsPerSecond > 0) || !Number.isFinite(pixelsPerSecond)) {
-		throw new RangeError(`density ${pixelsPerSecond} must be finite and positive`)
-	}
-	if (!(targetSpacingPixels > 0) || !Number.isFinite(targetSpacingPixels)) {
-		throw new RangeError(`spacing ${targetSpacingPixels} must be finite and positive`)
-	}
+	assertFinitePositive(pixelsPerSecond, "density")
+	assertFinitePositive(targetSpacingPixels, "spacing")
 	if (!(end > start)) return []
 	const rawStep = targetSpacingPixels / pixelsPerSecond
 	const base = 10 ** Math.floor(Math.log10(rawStep))
