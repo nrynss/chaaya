@@ -22,7 +22,7 @@
 	<p>
 		Chaaya covers named SSE over <code>fetch</code>, a job-shaped
 		<code>JobStream</code>, a polling <code>JobPoller</code> with the same
-		reading, arbitrary <code>createEventStream</code>, chunked
+		reading, arbitrary <code>createEventStream</code> with an optional bounded event list, chunked
 		<code>Uploader</code>, one-shot <code>uploadBlob</code>, and direct
 		<code>uploadDirectMultipart</code>. It does not
 		cover WebSocket or native <code>EventSource</code>.

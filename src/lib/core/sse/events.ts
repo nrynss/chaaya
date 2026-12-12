@@ -16,6 +16,8 @@ export interface EventStreamOptions {
 	requestInit?: RequestInit
 	/** Event names to keep. Omit to keep every named event. A plain array, so `includes` does not walk the prototype. */
 	events?: readonly string[]
+	/** How many accepted events to keep. Omit to keep every accepted event. A positive limit keeps the last limit events in arrival order. Zero keeps none and still delivers each accepted event to `onFrame`. A negative, fractional, non finite or unsafe limit throws `RangeError` at creation. */
+	maxEvents?: number
 	/** Event names that end the stream. The first one closes it.
 	 * A name that is absent from `events` can never stop the stream: the
 	 * filter refuses the frame before the terminal check runs. */
@@ -41,7 +43,8 @@ export interface EventStream extends Observable {
 	readonly connection: EventConnection
 	readonly reconnects: number
 	/** Kept events in arrival order. The list is replaced, never mutated, so
-	 * the same reference holds between notifications. */
+	 * the same reference holds between notifications. A bound from
+	 * `maxEvents` caps the list at that length. */
 	readonly events: readonly NamedEvent[]
 	readonly lastEventId: number
 	/** Epoch milliseconds of the last comment frame. Undefined until one arrives. */
@@ -95,6 +98,11 @@ export class FrameBuffer {
  * A terminal name that is absent from the `events` filter never arrives, so
  * it cannot stop the stream. `prime()` with a terminal event closes the
  * stream before `attach()`, and `attach()` then connects nothing.
+ *
+ * `maxEvents` bounds the kept list. Omit it to keep every accepted event.
+ * A positive limit keeps the last limit events. Zero keeps an empty list
+ * and still delivers each accepted event to `onFrame`. Acceptance, the
+ * cursor, and terminal handling do not depend on storage.
  */
 export function createEventStream(url: string, options: EventStreamOptions = {}): EventStream {
 	return new NamedEventStream(url, options)
@@ -109,11 +117,17 @@ class NamedEventStream extends Notifier implements EventStream {
 
 	readonly #options: EventStreamOptions
 	readonly #allowed: readonly string[] | undefined
+	readonly #maxEvents: number | undefined
 	readonly #terminal: readonly string[]
 	readonly #loop: FrameLoop
 
 	constructor(url: string, options: EventStreamOptions) {
 		super()
+		const maxEvents = options.maxEvents
+		if (maxEvents !== undefined && (!Number.isSafeInteger(maxEvents) || maxEvents < 0)) {
+			throw new RangeError(`maxEvents ${maxEvents} must be a safe integer and at least zero`)
+		}
+		this.#maxEvents = maxEvents
 		this.#options = options
 		this.#allowed = options.events
 		this.#terminal = options.terminal ?? []
@@ -181,14 +195,28 @@ class NamedEventStream extends Notifier implements EventStream {
 		return this.#acceptEvent(named, true)
 	}
 
+	/** Replace the kept list with the newest events `maxEvents` allows.
+	 * A zero limit stores nothing. A positive limit copies at most limit
+	 * minus one earlier events before it appends the new one. */
+	#store(event: NamedEvent): void {
+		if (this.#maxEvents === undefined) {
+			this.#events = [...this.#events, event]
+			return
+		}
+		if (this.#maxEvents === 0) return
+		const kept = this.#maxEvents - 1
+		this.#events = [...(kept === 0 ? [] : this.#events.slice(-kept)), event]
+	}
+
 	/** Keep one event, or drop it.
 	 * A wire frame lets the loop move Last-Event-ID from `idSet` / `resetId`, then stop.
 	 * Prime and catch-up are not wire frames, so they move the cursor here. */
-	#acceptEvent(event: NamedEvent, wire: boolean): FrameDecision {
+	#acceptEvent(event: NamedEvent, wire: boolean, markAccepted?: () => void): FrameDecision {
 		if (this.#loop.stopped) return { keep: false }
 		if (this.#allowed !== undefined && !this.#allowed.includes(event.name)) return { keep: false }
 		if (isReplayId(this.#loop.lastEventId, event)) return { keep: false }
-		this.#events = [...this.#events, event]
+		this.#store(event)
+		markAccepted?.()
 		this.#options.onFrame?.(event)
 		if (!wire) this.#loop.noteId(event)
 		const stop = this.#terminal.includes(event.name)
@@ -199,15 +227,17 @@ class NamedEventStream extends Notifier implements EventStream {
 	/** Apply one event that is not a wire frame and notify once. A wire
 	 * frame notifies through the loop instead. */
 	#applyEvent(event: NamedEvent): void {
-		const before = this.#events
+		let accepted = false
 		this.#applying = true
 		this.#loopChanged = false
 		try {
-			this.#acceptEvent(event, false)
+			this.#acceptEvent(event, false, () => {
+				accepted = true
+			})
 		} finally {
 			this.#applying = false
-			/** A throwing `onFrame` still leaves the kept event in the list. */
-			if (this.#events !== before || this.#loopChanged) this.notify()
+			/** Acceptance is marked before `onFrame` runs. A throwing callback still notifies once. */
+			if (accepted || this.#loopChanged) this.notify()
 		}
 	}
 

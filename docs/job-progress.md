@@ -176,6 +176,30 @@ stream.attach()
 
 `FrameBuffer` is only a list of frames captured before the page exists. The name is not a product topic.
 
+Bound the kept list when a caller already consumes each event in `onFrame`. Omit `maxEvents` to keep every accepted event. A positive limit keeps the last N events. Zero keeps an empty list and delivers callbacks only. A negative, fractional or unsafe limit throws `RangeError` when the stream is created.
+
+```ts
+import { createEventStream } from "@nrynss/chaaya/sse"
+
+const tail = createEventStream("/inbox/events", {
+  events: ["message", "closed"],
+  terminal: ["closed"],
+  maxEvents: 50,
+  onFrame: (event) => {
+    messages.push({ name: event.name, data: event.data })
+  },
+})
+
+const liveOnly = createEventStream("/inbox/events", {
+  events: ["message", "closed"],
+  terminal: ["closed"],
+  maxEvents: 0,
+  onFrame: (event) => {
+    messages.push({ name: event.name, data: event.data })
+  },
+})
+```
+
 For an authoritative state read after reconnect, see [Snapshot recovery for
 named SSE](sse-recovery.md). It covers one `catchUp` read per open, accepted
 reset frames, buffering live changes, and ignoring late snapshots from an
