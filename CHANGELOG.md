@@ -3,7 +3,11 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
-## Unreleased
+## 0.7.0 - 2026-12-12 (tag `v0.7.0`)
+
+0.7.0 adds bounded SSE event history and unit-independent timeline axis
+geometry. Both changes are additive. `api/0.7.0/` is the frozen record for
+this release.
 
 ### Added
 
