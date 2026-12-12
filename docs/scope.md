@@ -8,6 +8,8 @@ Named SSE over `fetch`. Core splits frames with `takeFrames`, parses them with `
 
 `JobStream` / `createJobStream` map that loop onto a job-shaped stream through a required `frameMap`. `createEventStream` maps the same loop onto arbitrary named events. Neither one builds an HTTP response. On the server, `createJobStreamResponse` on `@nrynss/chaaya/sveltekit` builds the `text/event-stream` response. See [job-stream-response.md](job-stream-response.md).
 
+`createEventStream` can bound the events it keeps with `maxEvents`. Omit it to keep every accepted event. A positive limit keeps the last N accepted events. Zero keeps none and still calls `onFrame` for each accepted event. A negative, fractional or unsafe limit throws `RangeError` when the stream is created.
+
 While the page is hidden or offline the loop pauses instead of reconnecting. It aborts the open stream, waits as `paused` without spending an attempt, and connects at once on return with `Last-Event-ID` as usual. Pass `pauseWhenHidden: false` to keep retrying while hidden.
 
 ## Last-Event-ID

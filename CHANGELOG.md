@@ -3,6 +3,15 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
+## Unreleased
+
+### Added
+
+- `maxEvents` on `createEventStream` options. Omit it to keep every accepted
+  event. A positive limit keeps the last N accepted events. Zero keeps an
+  empty list and still calls `onFrame` for each accepted event. A negative,
+  fractional or unsafe limit throws `RangeError` at creation.
+
 ## 0.6.0 - 2026-11-04 (tag `v0.6.0`)
 
 0.6.0 makes the core framework-neutral, with Svelte and React as bindings.
