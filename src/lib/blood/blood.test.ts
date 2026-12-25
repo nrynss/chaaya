@@ -94,6 +94,8 @@ interface Heap {
 	readonly held: Map<number, number>
 	/** Frees of a buffer the page took, and of answers the module made. */
 	readonly freed: { at: number; size: number }[]
+	/** Every allocation the page asked for, in order. */
+	readonly asked: { size: number; align: number; at: number }[]
 	/** Entries into any export since the instance was made. */
 	entries: number
 	/** The input of each call to an app's own export, read from the memory. */
@@ -106,7 +108,7 @@ interface Heap {
 /** Wrap the real exports of the next instance, so a test counts what crosses
  * the boundary instead of trusting the binding's word. */
 function watchHeap(): Heap {
-	const heap: Heap = { held: new Map(), freed: [], entries: 0, sent: [], memory: undefined, full: false }
+	const heap: Heap = { held: new Map(), freed: [], asked: [], entries: 0, sent: [], memory: undefined, full: false }
 	const real = WebAssembly.instantiate as unknown as (
 		module: WebAssembly.Module,
 		imports?: WebAssembly.Imports
@@ -126,7 +128,11 @@ function watchHeap(): Heap {
 								heap.sent.push(decode(new Uint8Array(heap.memory!.buffer, args[0], args[1])))
 							}
 							const result: unknown = value(...args)
-							if (name === "blood_alloc") heap.held.set(Number(result) >>> 0, args[0])
+							if (name === "blood_alloc") {
+								const at = Number(result) >>> 0
+								heap.held.set(at, args[0])
+								heap.asked.push({ size: args[0], align: args[1], at })
+							}
 							if (name === "blood_free") {
 								heap.freed.push({ at: args[0], size: args[1] })
 								heap.held.delete(args[0])
@@ -285,6 +291,13 @@ describe("calling", () => {
 		expect(heap.memory!.buffer.byteLength).toBe(settled)
 	})
 
+	test("the input is allocated at its exact size and an alignment of 16", async () => {
+		const heap = watchHeap()
+		const app = await open()
+		app.call("probe_echo", encode("abc"))
+		expect(heap.asked.map(({ size, align }) => [size, align])).toEqual([[3, 16]])
+	})
+
 	test("an allocator that fails is a memory error, and the module lives on", async () => {
 		const heap = watchHeap()
 		const app = await open()
@@ -378,6 +391,39 @@ describe("failing", () => {
 		expect(landed).toEqual([last])
 		expect(error.code).toBe("malformed")
 		expect(heap.freed.length - freed).toBe(1)
+	})
+
+	test("an answer that starts anywhere inside the input is malformed", async () => {
+		const heap = watchHeap()
+		const app = await open()
+		// Every input here has one length, so the allocator reuses one address.
+		const forge = (packed: bigint): unknown => app.call("probe_forge", encode(String(packed).padStart(20, "0")))
+		forge(0n)
+		const { at } = heap.asked[0]
+		for (const offset of [0, 5, 19]) {
+			const error = failure(() => forge((1n << 32n) | BigInt(at + offset)))
+			expect([error.code, heap.asked.at(-1)!.at], `offset ${offset}`).toEqual(["malformed", at])
+		}
+		// One that starts before the input and runs into it overlaps too.
+		expect(failure(() => forge((2n << 32n) | BigInt(at - 1))).code).toBe("malformed")
+		expect(heap.held.size).toBe(0)
+	})
+
+	test("an answer may end at the end of the memory, and one byte more is malformed", async () => {
+		const heap = watchHeap()
+		const app = await open()
+		const forge = (at: number): unknown => app.call("probe_forge", encode(String((8n << 32n) | BigInt(at))))
+		const end = heap.memory!.buffer.byteLength
+		expect(failure(() => forge(end - 7)).code).toBe("malformed")
+		expect(heap.held.size).toBe(0)
+		// The answer that fits is forged, so freeing it may break the heap. Run it last.
+		let error: unknown
+		try {
+			forge(end - 8)
+		} catch (thrown) {
+			error = thrown
+		}
+		expect((error as BloodError | undefined)?.code).not.toBe("malformed")
 	})
 
 	test("an answer of the wrong type or the wrong JSON is malformed", async () => {
@@ -928,6 +974,40 @@ describe("observing", () => {
 		stop()
 		await Promise.resolve()
 		expect(play.mock.calls).toEqual([["a"]])
+	})
+
+	test("a teardown between two commands of one answer drops the second", async () => {
+		const seen: string[] = []
+		let stop = (): void => undefined
+		const app = await open({
+			commands: {
+				first: () => {
+					seen.push("first")
+					stop()
+				},
+				second: () => seen.push("second")
+			}
+		})
+		const both = '{"commands":[{"name":"first"},{"name":"second"}]}'
+		stop = app.observe(new Dial(both), "probe_reply", ({ value }) => value)
+		await Promise.resolve()
+		expect(seen).toEqual(["first"])
+	})
+
+	test("a reading that waits is dropped at the teardown", async () => {
+		const heap = watchHeap()
+		const app = await open()
+		const dial = new Dial("one")
+		const stop = app.observe(dial, "on_take", ({ value }) => value)
+		app.subscribe(() => {
+			if (app.state.take !== "two") return
+			dial.set("three")
+			stop()
+		})
+		const before = heap.sent.length
+		dial.set("two")
+		expect(app.state.take).toBe("two")
+		expect(heap.sent).toHaveLength(before + 1)
 	})
 
 	test("a recording session takes a command an observation decided", async () => {
