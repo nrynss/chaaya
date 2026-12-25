@@ -62,6 +62,10 @@
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
     },
+    "./blood": {
+      "types": "./dist/blood/index.d.ts",
+      "default": "./dist/blood/index.js"
+    },
     "./sse": {
       "types": "./dist/core/sse/index.d.ts",
       "default": "./dist/core/sse/index.js"

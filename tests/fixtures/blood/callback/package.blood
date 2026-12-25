@@ -1,0 +1,8 @@
+Package {
+    name: "callback"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["probe_call", "page_call", "blood_alloc", "memcpy"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

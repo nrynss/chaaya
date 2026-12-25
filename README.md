@@ -2,8 +2,8 @@
 
 > **Chaaya** (ഛായ): likeness, shade.
 
-A framework-neutral kit of behaviour, not looks, with Svelte 5 and React
-bindings. Each app that uses it keeps its own visual identity. Chaaya supplies
+A framework-neutral kit of behaviour, not looks, with Svelte 5, React, and
+Blood bindings. Each app that uses it keeps its own visual identity. Chaaya supplies
 the parts that are hard to get right and the same in every app.
 
 Chaaya is a kit, not a backend SDK. A product's wire contract does not live in
@@ -68,7 +68,8 @@ What the kit covers, and what it does not:
   (`ApiErrorParser`).
 - **Framework:** none in the core. Every stateful class is an observable on
   `@nrynss/chaaya/core`. `@nrynss/chaaya/svelte` binds it to Svelte 5 and
-  `@nrynss/chaaya/react` to React. See [docs/bindings.md](docs/bindings.md).
+  `@nrynss/chaaya/react` to React. `@nrynss/chaaya/blood` connects a Blood
+  WebAssembly module to the same observables. See [docs/bindings.md](docs/bindings.md).
 
 The written page is [docs/scope.md](docs/scope.md).
 
@@ -130,6 +131,15 @@ Published as `@nrynss/chaaya`.
   `useAttached(x)` calls `x.attach()` after mount and runs the teardown a
   microtask after unmount, so Strict Mode's remount keeps one live
   attachment. Needs React 18 or later, an optional peer.
+- `@nrynss/chaaya/blood`: the Blood binding. `loadBlood(source, options)`
+  loads a Blood module compiled to WebAssembly and returns an observable that
+  holds the state the module computes. `observe(target, name, read)` sends an
+  observable's changes to an export, and one call serves a stream, a recording
+  session, and a player. `send(name, value)` sends what the user did. The
+  answer carries the next state and named commands, which the app maps to
+  handlers. Every failure is a `BloodError` with a `code`. A trapped module
+  takes no more calls. It is for behaviour data, not raw audio samples. It adds
+  no dependency.
 - `@nrynss/chaaya/sveltekit`: form-action mappers for `ApiError`, and
   `createJobStreamResponse` for a `text/event-stream` `+server.ts`. Optional
   `@sveltejs/kit` peer.
@@ -224,8 +234,8 @@ is styled only by the reference stylesheet, so the behaviour shows without
 suggesting a look.
 
 - [scope](/docs/scope): what Chaaya covers (SSE over fetch, upload shapes) and what it does not.
-- [bindings](/docs/bindings): the `Observable` contract, the Svelte and React
-  bindings, and how to write one for another framework. The written page is
+- [bindings](/docs/bindings): the `Observable` contract, the Svelte, React, and
+  Blood bindings, and how to write one for another framework. The written page is
   [docs/bindings.md](docs/bindings.md).
 - [Migrating from 0.5 to 0.6](docs/migrating-0.6.md): wrap every instance in
   `reactive`, take the teardown `attach()` returns, and the other 0.6 breaks.

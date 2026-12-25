@@ -1,0 +1,5 @@
+Package {
+    name: "studio"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["on_event", "on_take", "on_clip", "press", "probe_*", "blood_alloc", "memcpy"] }
+}

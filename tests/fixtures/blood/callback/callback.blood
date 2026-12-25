@@ -1,0 +1,13 @@
+// A module that imports a page function, so a test can act on the page while a call runs.
+namespace callback
+
+extern service Page {
+    fn call() = "page_call"
+}
+
+/// Calls the page once, then answers the bytes it was sent.
+@export("probe_call")
+pub fn probe_call(input: [u8]) -> u64 needs { chaaya.wire.Heap, Page } {
+    Page.call()
+    chaaya.wire.answer(input)
+}

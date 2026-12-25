@@ -3,6 +3,19 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
+## Unreleased
+
+### Added
+
+- `@nrynss/chaaya/blood`, a binding for an app written in Blood and compiled to
+  WebAssembly. `loadBlood` loads the module and returns an observable that
+  holds the state it computes. `observe` sends an observable's changes to an
+  export, `send` sends what the user did, and `call` moves plain bytes. The
+  answer carries the next state and named commands, which the app maps to
+  handlers. `BloodError` carries a `code` for a refusal, a trap, a malformed
+  answer, and each other failure. It adds no dependency.
+- The wire and a compiled Blood example in `docs/bindings.md`.
+
 ## 0.7.0 - 2026-12-12 (tag `v0.7.0`)
 
 0.7.0 adds bounded SSE event history and unit-independent timeline axis
