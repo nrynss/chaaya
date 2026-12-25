@@ -44,8 +44,9 @@ export interface BloodApp<S> extends Observable {
 	 *
 	 * Everything happens before `send` returns: the call, the notification,
 	 * and each command handler. Call it inside a click handler and a command
-	 * that opens the microphone still runs inside the user's gesture. A
-	 * failed call throws a `BloodError`.
+	 * that opens the microphone still runs inside the user's gesture. They
+	 * run ahead of any command of an earlier call that still waits. A failed
+	 * call throws a `BloodError`.
 	 */
 	send(exportName: string, value: unknown): void
 	/**
@@ -103,7 +104,8 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 	/** The state as JSON, which is what the next call sends. */
 	#stateText: string
 	#waiting: Reading[] = []
-	#draining = false
+	/** True while a call runs, or while listeners hear the state it gave. */
+	#held = false
 
 	constructor(instance: BloodInstance, options: BloodOptions<S>, stateText: string) {
 		super()
@@ -119,22 +121,12 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 	}
 
 	call(exportName: string, input: Uint8Array): Uint8Array<ArrayBuffer> {
-		try {
-			return this.#instance.call(exportName, input)
-		} finally {
-			this.#drain()
-		}
+		return this.#hold(() => this.#instance.call(exportName, input))
 	}
 
 	send(exportName: string, value: unknown): void {
 		const text = encodeJson("The value", value)
-		let commands: readonly BloodCommand[]
-		try {
-			commands = this.#step(exportName, text)
-		} finally {
-			this.#drain()
-		}
-		this.#run(commands)
+		this.#run(this.#hold(() => this.#step(exportName, text)))
 	}
 
 	observe<T extends BloodTarget>(
@@ -145,6 +137,9 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 		this.#instance.find(exportName)
 		const observation: Observation = { exportName, open: true, trapSeen: false }
 		const deliver = (): void => {
+			// A target may walk a copy of its listeners, so it can still call one
+			// that an earlier listener has just torn down.
+			if (!observation.open) return
 			let text: string
 			try {
 				const value = read(target)
@@ -179,17 +174,31 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 		return teardown
 	}
 
-	/** Deliver the waiting readings in order. A notification that arrives
-	 * while a call runs, or while another reading is applied, waits here. */
+	/** Make readings wait while `work` runs, then send them, even when it
+	 * throws. Work inside other work leaves them to the outer one, so every
+	 * listener hears a state before a reading replaces it. */
+	#hold<T>(work: () => T): T {
+		const outer = this.#held
+		this.#held = true
+		try {
+			return work()
+		} finally {
+			this.#held = outer
+			this.#drain()
+		}
+	}
+
+	/** Send the waiting readings in order. One that arrives meanwhile joins
+	 * the end of the line. */
 	#drain(): void {
-		if (this.#draining || this.#instance.running) return
-		this.#draining = true
+		if (this.#held) return
+		this.#held = true
 		try {
 			for (let next = this.#waiting.shift(); next !== undefined; next = this.#waiting.shift()) {
 				this.#apply(next)
 			}
 		} finally {
-			this.#draining = false
+			this.#held = false
 		}
 	}
 
@@ -199,8 +208,9 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 			this.#step(observation.exportName, text, (commands) => {
 				// The target is still notifying, and a recording session must not get
 				// a command from its own listener. The microtask lets it finish. It is
-				// queued before the state listeners run, so commands keep the order
-				// of their calls.
+				// queued before the state listeners run, so it goes ahead of any
+				// microtask they queue. Observations run their commands in the order
+				// of their calls. A send does not wait, so its commands can go first.
 				queueMicrotask(() => this.#run(commands, observation))
 			})
 		} catch (error) {

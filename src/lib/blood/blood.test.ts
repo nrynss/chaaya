@@ -602,6 +602,131 @@ describe("observing", () => {
 		expect(inside).toBe("one")
 	})
 
+	test("a reading made while send notifies waits until every listener has heard", async () => {
+		const app = await open()
+		const dial = new Dial("start")
+		app.observe(dial, "on_take", ({ value }) => value)
+		const heard: string[] = []
+		let inside = ""
+		app.subscribe(() => {
+			if (app.state.take !== "start") return
+			dial.set("two")
+			inside = app.state.take
+		})
+		app.subscribe(() => heard.push(app.state.take))
+		app.send("on_event", { name: "a", data: "b" })
+		expect(inside).toBe("start")
+		expect(heard).toEqual(["start", "two"])
+	})
+
+	test("a nested call that fails or succeeds does not let a waiting reading out early", async () => {
+		const app = await open()
+		const dial = new Dial("start")
+		app.observe(dial, "on_take", ({ value }) => value)
+		const heard: string[] = []
+		const inside: string[] = []
+		app.subscribe(() => {
+			if (app.state.take !== "start") return
+			dial.set("two")
+			failure(() => app.send("probe_reply", "not json"))
+			inside.push(app.state.take)
+			app.call("probe_echo", encode("x"))
+			inside.push(app.state.take)
+		})
+		app.subscribe(() => heard.push(app.state.take))
+		app.send("on_event", { name: "a", data: "b" })
+		expect(inside).toEqual(["start", "start"])
+		expect(heard).toEqual(["start", "two"])
+	})
+
+	test("a reading that waited for a send that failed is not left behind", async () => {
+		const errors: BloodError[] = []
+		const dial = new Dial("start")
+		let armed = false
+		const app = await loadBlood<unknown>(callback, {
+			initial: null,
+			onError: (error) => errors.push(error as BloodError),
+			imports: {
+				env: {
+					page_call: () => {
+						if (!armed) return
+						dial.set("during")
+						throw new Error("page")
+					}
+				}
+			}
+		})
+		app.observe(dial, "probe_call", ({ value }) => value)
+		armed = true
+		expect(failure(() => app.send("probe_call", 1)).code).toBe("trap")
+		// The waiting reading was tried, and the broken module refused it.
+		expect(errors.map(({ code }) => code)).toEqual(["trapped"])
+	})
+
+	test("nothing is read once a target's earlier listener has torn the observation down", async () => {
+		const errors: unknown[] = []
+		const reads: string[] = []
+		const app = await open({ onError: (error) => errors.push(error) })
+		const listeners: (() => void)[] = []
+		const target = {
+			// A recording session walks a copy of its listeners in the same way.
+			notify: () => [...listeners].forEach((listener) => listener()),
+			subscribe: (listener: () => void) => {
+				listeners.push(listener)
+				return () => void listeners.splice(listeners.indexOf(listener), 1)
+			}
+		}
+		let stop = (): void => undefined
+		target.subscribe(() => stop())
+		stop = app.observe(target, "on_take", () => {
+			reads.push("read")
+			if (reads.length > 1) throw new Error("The page is gone.")
+			return "one"
+		})
+		target.notify()
+		expect(reads).toEqual(["read"])
+		expect(errors).toEqual([])
+	})
+
+	test("observations run their commands in call order, and a later send overtakes them", async () => {
+		const seen: unknown[] = []
+		const app = await open({ commands: { note: (data) => seen.push(data) } })
+		const note = (data: string): string => JSON.stringify({ commands: [{ name: "note", data }] })
+		const first = new Dial(note("a0"))
+		const second = new Dial(note("b0"))
+		app.observe(first, "probe_reply", ({ value }) => value)
+		app.observe(second, "probe_reply", ({ value }) => value)
+		second.set(note("b1"))
+		first.set(note("a1"))
+		app.send("probe_reply", note("sent"))
+		expect(seen).toEqual(["sent"])
+		await Promise.resolve()
+		expect(seen).toEqual(["sent", "a0", "b0", "b1", "a1"])
+	})
+
+	test("a send from a handler runs its commands before the rest of the outer answer's", async () => {
+		const seen: unknown[] = []
+		const app = await open({
+			commands: {
+				note: (data) => seen.push(data),
+				again: () => app.send("probe_reply", '{"commands":[{"name":"note","data":"inner"}]}')
+			}
+		})
+		app.send("probe_reply", '{"commands":[{"name":"again"},{"name":"note","data":"outer"}]}')
+		expect(seen).toEqual(["inner", "outer"])
+	})
+
+	test("a send from a listener runs its commands before those of the send around it", async () => {
+		const seen: unknown[] = []
+		const app = await open({ commands: { note: (data) => seen.push(data) } })
+		const answer = (n: number): string => JSON.stringify({ state: { n }, commands: [{ name: "note", data: n }] })
+		app.subscribe(() => {
+			if ((app.state as unknown as { n: number }).n === 1) app.send("probe_reply", answer(2))
+		})
+		app.send("probe_reply", answer(1))
+		expect(seen).toEqual([2, 1])
+	})
+
 	test("commands wait for the notification to end, and a teardown drops them", async () => {
 		const play = vi.fn()
 		const app = await open({ commands: { load: play } })

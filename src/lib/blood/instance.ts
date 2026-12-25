@@ -32,11 +32,6 @@ export class BloodInstance {
 		}
 	}
 
-	/** True while an export is on the stack. */
-	get running(): boolean {
-		return this.#running
-	}
-
 	/** Find an export, or throw `missing_export`. */
 	find(name: string): WasmFunction {
 		const found = this.#exports[name]

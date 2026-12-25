@@ -154,10 +154,14 @@ Calls never overlap, and none is lost.
   A `read` that returns `undefined` sends nothing.
 - A notification can arrive while a call runs, when a page function the module
   imports changes something. It can also come from a listener on `app`. Its
-  reading waits, then goes out in order with the newest state.
-- `app.state` moves and its listeners run before any command does.
-- After the teardown an observation sends nothing, and its commands that have
-  not started are dropped.
+  reading waits until every listener has heard the current state. It then goes
+  out in order with the newest state.
+- `send` never waits. A `send` from a listener on `app` moves the state at once,
+  so the listeners after it hear only the newer state.
+- `app.state` moves and its listeners run before any command of that answer
+  does.
+- After the teardown an observation reads nothing and sends nothing. Its waiting
+  readings are dropped, and so are its commands that have not started.
 
 ### Commands
 
@@ -173,6 +177,20 @@ use the gesture does so before its own first `await`.
 A command that an observation caused runs in a microtask, after the target has
 finished notifying. A recording session must not get a command from inside its
 own notification, so it needs that gap. Do not count on a user gesture there.
+
+The commands of one answer run in the order the answer lists them. An async
+handler is not awaited before the next one starts. Between answers, two rules
+hold.
+
+- **Observations keep the order of their calls.** The commands of an earlier
+  reading run before those of a later one.
+- **`send` overtakes.** Its commands run at once, ahead of any command of an
+  earlier call that has not run yet. An observation's commands still wait for
+  their microtask when a `send` follows on the same stack. A `send` made inside
+  a listener or a handler runs its commands before the rest of the outer
+  answer's.
+
+When the order matters, let one answer carry both commands.
 
 ### Errors
 
