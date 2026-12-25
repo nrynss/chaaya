@@ -20,12 +20,12 @@ export const GET: RequestHandler = ({ url }) => {
 	})
 }
 
-/** Send one event down the open stream of a run. */
+/** Send one event down the open stream of a run, and a heartbeat behind it. */
 export const POST: RequestHandler = async ({ url, request }) => {
 	const stream = streams.get(url.searchParams.get("run") ?? "")
 	if (stream === undefined) return new Response("no stream is open", { status: 409 })
 	const { name, data } = (await request.json()) as { name: string; data: string }
 	stream.id += 1
-	stream.controller.enqueue(new TextEncoder().encode(`event: ${name}\nid: ${stream.id}\ndata: ${data}\n\n`))
+	stream.controller.enqueue(new TextEncoder().encode(`event: ${name}\nid: ${stream.id}\ndata: ${data}\n\n: beat\n\n`))
 	return new Response(null, { status: 204 })
 }

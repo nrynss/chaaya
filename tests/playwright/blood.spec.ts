@@ -42,7 +42,7 @@ test("a live event stream reaches the page through the module", async ({ page },
 	await expect(page.getByTestId("line")).toHaveText("line: first")
 	await push(page, run, "line", "second, നന്ദി")
 	await expect(page.getByTestId("line")).toHaveText("line: second, നന്ദി")
-	// Two events and several connection changes made two calls.
+	// The stream also notified for each heartbeat, and no event went in twice.
 	await expect(page.getByTestId("events")).toHaveText("2")
 	expect(streams).toEqual(["text/event-stream"])
 

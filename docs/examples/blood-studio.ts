@@ -35,7 +35,8 @@ export async function openStudio(
 			stop: () => session.stop()
 		}
 	})
-	// The stream also notifies for its connection, so send each event once.
+	// The stream also notifies for its connection and for each heartbeat, so
+	// send each event once.
 	let sent: unknown
 	const stops = [
 		app.observe(stream, "on_event", ({ events }) => {
