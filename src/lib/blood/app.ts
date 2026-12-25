@@ -1,4 +1,5 @@
 import { Notifier, type Observable } from "../core/observable.js"
+import { shareAttachment } from "./attachment.js"
 import { BloodError } from "./error.js"
 import { instantiate, type BloodInstance, type BloodModuleSource } from "./instance.js"
 import { decodeStep, encodeJson, type BloodCommand } from "./wire.js"
@@ -54,6 +55,10 @@ export interface BloodApp<S> extends Observable {
 	 * and attach the target when it has an `attach`. Returns the teardown,
 	 * which is safe to call twice.
 	 *
+	 * Observations of one target share one attachment, across apps too. The
+	 * last teardown ends it. The binding cannot see an `attach()` the page
+	 * calls itself, so leave the lifetime to one side.
+	 *
 	 * `read` runs at the notification. A reading of `undefined` sends
 	 * nothing. Commands run in a microtask, after the notification ends.
 	 */
@@ -94,6 +99,10 @@ export async function loadBlood<S>(
 ): Promise<BloodApp<S>> {
 	const stateText = encodeJson("The initial state", options.initial)
 	return new LoadedApp(await instantiate(source, options.imports ?? {}), options, stateText)
+}
+
+function canAttach(target: BloodTarget): target is BloodTarget & { attach(): () => void } {
+	return target.attach !== undefined
 }
 
 class LoadedApp<S> extends Notifier implements BloodApp<S> {
@@ -162,11 +171,7 @@ class LoadedApp<S> extends Notifier implements BloodApp<S> {
 		}
 		try {
 			deliver()
-			detach = target.attach?.()
-			if (target.attach !== undefined && typeof detach !== "function") {
-				detach = undefined
-				throw new TypeError("attach() must return its teardown function.")
-			}
+			if (canAttach(target)) detach = shareAttachment(target)
 		} catch (error) {
 			teardown()
 			throw error

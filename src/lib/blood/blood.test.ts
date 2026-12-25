@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { Notifier } from "../core/observable.js"
+import { createEventStream } from "../core/index.js"
 import { createRecordingSession } from "../audio/session/session.js"
 import {
 	BloodError,
@@ -538,6 +539,128 @@ describe("observing", () => {
 		expect(failure(() => app.observe(target, "nowhere", () => 1)).code).toBe("missing_export")
 		expect(() => app.observe(target, "on_take", () => "x")).toThrow(TypeError)
 		expect(subscribed).toBe(0)
+	})
+
+	test("observations of one target share its attachment, across apps too", async () => {
+		const one = await open()
+		const two = await open()
+		const dial = new Dial("a")
+		const read = ({ value }: Dial): string => value
+		const stops = [one.observe(dial, "on_take", read), one.observe(dial, "on_clip", read)]
+		stops.push(two.observe(dial, "on_take", read))
+		expect(dial.attached).toBe(1)
+		stops[0]()
+		stops[0]()
+		stops[1]()
+		expect(dial.detached).toBe(0)
+		dial.set("b")
+		expect([one.state.take, one.state.clip, two.state.take]).toEqual(["a", "a", "b"])
+		stops[2]()
+		expect(dial.detached).toBe(1)
+		// A target whose last observation ended is attached afresh.
+		const again = one.observe(dial, "on_take", read)
+		expect([dial.attached, dial.detached]).toEqual([2, 1])
+		again()
+		expect([dial.attached, dial.detached]).toEqual([2, 2])
+	})
+
+	test("a stream stays open until its last observation ends", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => undefined))
+		const app = await open()
+		const stream = createEventStream("http://localhost/events", { pauseWhenHidden: false })
+		const first = app.observe(stream, "on_take", ({ connection }) => connection)
+		const second = app.observe(stream, "on_clip", ({ connection }) => connection)
+		first()
+		expect(stream.connection).not.toBe("closed")
+		second()
+		expect(stream.connection).toBe("closed")
+	})
+
+	test("a page that attaches the stream itself loses it, unless it hands over only subscribe", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => undefined))
+		const app = await open()
+		const create = () => createEventStream("http://localhost/events", { pauseWhenHidden: false })
+		const both = create()
+		both.attach()
+		app.observe(both, "on_take", ({ connection }) => connection)()
+		expect(both.connection).toBe("closed")
+		const owned = create()
+		const end = owned.attach()
+		const stop = app.observe({ subscribe: owned.subscribe }, "on_take", () => owned.connection)
+		stop()
+		expect(owned.connection).not.toBe("closed")
+		app.observe({ subscribe: owned.subscribe }, "on_take", () => owned.connection)
+		end()
+		expect(app.state.take).toBe("closed")
+	})
+
+	test("an attach that fails leaves nothing behind, and the next one tries again", async () => {
+		const app = await open()
+		const thrown = new Error("attach")
+		const answers: (() => () => void)[] = [
+			() => {
+				throw thrown
+			},
+			() => undefined as unknown as () => void
+		]
+		const detach = vi.fn()
+		const dial = new Dial("a")
+		const attach = vi.spyOn(dial, "attach").mockImplementation(() => (answers.shift() ?? (() => detach))())
+		const read = ({ value }: Dial): string => value
+		expect(() => app.observe(dial, "on_take", read)).toThrow(thrown)
+		expect(() => app.observe(dial, "on_take", read)).toThrow(TypeError)
+		dial.set("b")
+		expect(app.state.take).toBe("a")
+		const stop = app.observe(dial, "on_take", read)
+		expect(attach).toHaveBeenCalledTimes(3)
+		stop()
+		expect(detach).toHaveBeenCalledTimes(1)
+	})
+
+	test("a target observed from inside its own attach shares it, even after that attach fails", async () => {
+		const app = await open()
+		const dial = new Dial("a")
+		const read = ({ value }: Dial): string => value
+		const detach = vi.fn()
+		const stops: (() => void)[] = []
+		let fail = true
+		const attach = vi.spyOn(dial, "attach").mockImplementation(() => {
+			if (!fail) return detach
+			fail = false
+			stops.push(app.observe(dial, "on_clip", read))
+			throw new Error("attach")
+		})
+		expect(() => app.observe(dial, "on_take", read)).toThrow("attach")
+		// The inner observation stayed. The next one attaches for both.
+		expect(attach).toHaveBeenCalledTimes(1)
+		stops.push(app.observe(dial, "on_take", read))
+		expect(attach).toHaveBeenCalledTimes(2)
+		stops[1]()
+		expect(detach).not.toHaveBeenCalled()
+		stops[0]()
+		expect(detach).toHaveBeenCalledTimes(1)
+	})
+
+	test("a target observed or stopped from inside its attach or teardown is attached once each", async () => {
+		const app = await open()
+		const read = ({ value }: Dial): string => value
+		const dial = new Dial("a")
+		const attach = dial.attach.bind(dial)
+		vi.spyOn(dial, "attach").mockImplementation(() => {
+			app.observe(dial, "on_clip", read)()
+			return attach()
+		})
+		const stop = app.observe(dial, "on_take", read)
+		expect([dial.attached, dial.detached]).toEqual([1, 0])
+		// The dial notifies from its teardown, and this listener observes it again.
+		let again: (() => void) | undefined
+		dial.subscribe(() => {
+			again ??= app.observe(dial, "on_take", read)
+		})
+		stop()
+		expect([dial.attached, dial.detached]).toEqual([2, 1])
+		again?.()
+		expect([dial.attached, dial.detached]).toEqual([2, 2])
 	})
 
 	test("notifications during a call wait for it, in order, and the last one lands", async () => {

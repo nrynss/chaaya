@@ -146,6 +146,25 @@ JSON. Do not send raw audio samples or anything else at frame rate through it.
 Keep samples in the recorder, the worklet, and the level meter, and send what
 they conclude.
 
+### Lifetime
+
+Observations of one target share one attachment, even when they belong to two
+apps. The first attaches the target, and the last teardown ends it at once.
+A stream closes for good then, so build a fresh one to observe again.
+
+The binding counts only its own observations, by object. It cannot see an
+`attach()` that the page, `attach` from the Svelte binding, or `useAttached`
+calls on the same target. A stream closes when either side ends it. A
+`reactive` proxy counts as another target than the instance it wraps, so pass
+the same one each time.
+
+Leave the lifetime to one side. When the page owns it, observe an object that
+only subscribes:
+
+```ts
+app.observe({ subscribe: stream.subscribe }, "on_event", () => stream.connection)
+```
+
 ### Order
 
 Calls never overlap, and none is lost.
