@@ -31,9 +31,13 @@ const blank: View = { events: 0, line: "", take: "", clip: "" }
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 
-/** An error no test expected. It fails the test at the point of the report. */
+/** Errors reported to `unexpected`. The binding catches what `onError` throws,
+ * so a throw there fails nothing. The check after each test does. */
+const surprises: unknown[] = []
+
+/** The `onError` of a test that expects no report. */
 const unexpected = (error: unknown): void => {
-	throw error
+	surprises.push(error)
 }
 
 function open(
@@ -148,8 +152,11 @@ function watchHeap(): Heap {
 	return heap
 }
 
-afterEach(() => {
+afterEach(async () => {
 	vi.restoreAllMocks()
+	// A handler that rejects reports a few microtasks later. Let them all run.
+	await new Promise((resolve) => setTimeout(resolve))
+	expect(surprises.splice(0)).toEqual([])
 })
 
 describe("loading", () => {
@@ -945,6 +952,16 @@ describe("observing", () => {
 		expect(seen).toEqual(["sent"])
 		await Promise.resolve()
 		expect(seen).toEqual(["sent", "a0", "b0", "b1", "a1"])
+	})
+
+	test("an observation's commands go ahead of a microtask a state listener queues", async () => {
+		const seen: string[] = []
+		const app = await open({ commands: { note: () => seen.push("command") } })
+		app.subscribe(() => queueMicrotask(() => seen.push("listener")))
+		app.observe(new Dial('{"state":1,"commands":[{"name":"note"}]}'), "probe_reply", ({ value }) => value)
+		expect(seen).toEqual([])
+		await vi.waitFor(() => expect(seen).toHaveLength(2))
+		expect(seen).toEqual(["command", "listener"])
 	})
 
 	test("a send from a handler runs its commands before the rest of the outer answer's", async () => {

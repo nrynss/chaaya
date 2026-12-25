@@ -17,7 +17,15 @@ function runOf(info: TestInfo): string {
 	return `${info.project.name}-${info.testId}-${info.repeatEachIndex}-${info.retry}`
 }
 
+/** Errors that escaped the page, which its own list never shows. */
+const escaped: string[] = []
+
+test.afterEach(() => {
+	expect(escaped.splice(0)).toEqual([])
+})
+
 async function open(page: Page, run: string): Promise<void> {
+	page.on("pageerror", (error) => escaped.push(error.message))
 	await page.goto(`/tests/blood?run=${run}`)
 	await expect(page.getByTestId("ready")).toHaveText("ready")
 }
@@ -126,8 +134,12 @@ test("an event loads a clip, and presses play and pause it", async ({ page }, in
 
 test("a command the page does not know is an error the page shows", async ({ page }, info) => {
 	await open(page, runOf(info))
+	const refused = "BloodError: press asked for erase, which has no handler."
 	await page.getByTestId("erase").click()
-	await expect(page.getByTestId("errors")).toHaveText("BloodError: press asked for erase, which has no handler.")
+	await expect(page.getByTestId("errors")).toHaveText(refused)
 	await page.getByTestId("record").click()
 	await expect(page.getByTestId("take")).toHaveText("recording")
+	// The next press worked, so the list still holds that one error.
+	await expect(page.getByTestId("signal-played")).toHaveText("yes")
+	await expect(page.getByTestId("errors")).toHaveText(refused)
 })
