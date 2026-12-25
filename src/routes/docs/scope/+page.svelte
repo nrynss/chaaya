@@ -31,7 +31,8 @@
 		start from now. Errors are one typed <code>ApiError</code>. The
 		envelope parser is the adapter's. The core imports no framework.
 		Svelte 5 and React reach it through their bindings, and any other
-		framework can read the same observables.
+		framework can read the same observables. <code>@nrynss/chaaya/blood</code>
+		lets a Blood WebAssembly module compute the state and command the page.
 	</p>
 	<p>
 		Audio capture, still image capture, share target intake, priced actions, a credit wallet with top-up return, playback through a

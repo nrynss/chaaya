@@ -49,3 +49,19 @@ test("the bindings page shows a wrapped reading that follows and a bare one that
 	await expect(page.getByTestId("bare")).toHaveText("0")
 	expect(errors).toEqual([])
 })
+
+test("the bindings page shows a state a Blood module computed", async ({ page }) => {
+	const errors: string[] = []
+	page.on("pageerror", (error) => errors.push(error.message))
+	await page.goto("/docs/bindings")
+	await expect(page.getByTestId("send-note")).toBeEnabled()
+	await expect(page.getByTestId("blood-events")).toHaveText("0")
+	await page.getByTestId("send-note").click()
+	await expect(page.getByTestId("blood-line")).toHaveText("note: hello")
+	await page.getByTestId("note").fill("again")
+	await page.getByTestId("send-note").click()
+	await expect(page.getByTestId("blood-line")).toHaveText("note: again")
+	await expect(page.getByTestId("blood-events")).toHaveText("2")
+	await expect(page.getByTestId("blood-failure")).toHaveText("")
+	expect(errors).toEqual([])
+})
