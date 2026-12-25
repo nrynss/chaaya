@@ -149,9 +149,10 @@ async function compile(source: BloodModuleSource): Promise<WebAssembly.Module> {
 	if (!source.ok) {
 		throw new BloodError("load", `The Blood module answered HTTP ${source.status}.`)
 	}
-	// The streaming compiler insists on the media type. A host that serves
-	// another one still gets a module, one buffer later.
-	const type = source.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
+	// The streaming compiler insists on the bare media type. It rejects one with
+	// a parameter, and some hosts reject one in capitals. A response that
+	// carries anything else still gives a module, one buffer later.
+	const type = source.headers.get("content-type")
 	if (type === "application/wasm") return WebAssembly.compileStreaming(source)
 	return WebAssembly.compile(await source.arrayBuffer())
 }

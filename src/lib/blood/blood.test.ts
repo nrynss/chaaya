@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { Notifier } from "../core/observable.js"
 import { createRecordingSession } from "../audio/session/session.js"
-import { BloodError, loadBlood, type BloodApp, type BloodErrorCode, type BloodOptions } from "./index.js"
+import {
+	BloodError,
+	loadBlood,
+	type BloodApp,
+	type BloodErrorCode,
+	type BloodModuleSource,
+	type BloodOptions
+} from "./index.js"
 
 function bytesOf(name: string): Uint8Array<ArrayBuffer> {
 	return new Uint8Array(readFileSync(new URL(`../../../tests/fixtures/blood/${name}.wasm`, import.meta.url)))
@@ -28,8 +35,11 @@ const unexpected = (error: unknown): void => {
 	throw error
 }
 
-function open(options: Partial<BloodOptions<View>> = {}): Promise<BloodApp<View>> {
-	return loadBlood(studio, { initial: blank, onError: unexpected, ...options })
+function open(
+	options: Partial<BloodOptions<View>> = {},
+	source: BloodModuleSource = studio
+): Promise<BloodApp<View>> {
+	return loadBlood(source, { initial: blank, onError: unexpected, ...options })
 }
 
 /** Run an action that must fail, and return the typed error. */
@@ -148,6 +158,24 @@ describe("loading", () => {
 		for (const source of sources) {
 			const app = await loadBlood(source, { initial: blank, onError: unexpected })
 			expect(decode(app.call("probe_echo", encode("hi")))).toBe("hi")
+		}
+	})
+
+	test("only a bare wasm media type streams, and every other one still loads", async () => {
+		const stream = vi.spyOn(WebAssembly, "compileStreaming")
+		const types = [
+			["application/wasm", 1],
+			["Application/WASM", 0],
+			["application/wasm; charset=utf-8", 0],
+			["application/wasm;", 0],
+			["application/wasm, application/wasm", 0],
+			["text/plain", 0]
+		] as const
+		for (const [type, streamed] of types) {
+			stream.mockClear()
+			const app = await open({}, new Response(studio, { headers: { "content-type": type } }))
+			expect(decode(app.call("probe_echo", encode("hi"))), type).toBe("hi")
+			expect(stream, type).toHaveBeenCalledTimes(streamed)
 		}
 	})
 
