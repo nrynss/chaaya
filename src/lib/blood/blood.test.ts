@@ -407,6 +407,15 @@ describe("failing", () => {
 		// One that starts before the input and runs into it overlaps too.
 		expect(failure(() => forge((2n << 32n) | BigInt(at - 1))).code).toBe("malformed")
 		expect(heap.held.size).toBe(0)
+		// One that ends where the input starts does not. Freeing a forged answer
+		// may break the heap, so it runs last.
+		let error: unknown
+		try {
+			forge((1n << 32n) | BigInt(at - 1))
+		} catch (thrown) {
+			error = thrown
+		}
+		expect((error as BloodError | undefined)?.code).not.toBe("malformed")
 	})
 
 	test("an answer may end at the end of the memory, and one byte more is malformed", async () => {
