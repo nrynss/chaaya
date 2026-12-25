@@ -18,12 +18,14 @@ export type BloodCommands = Readonly<Record<string, (data: unknown) => unknown>>
 
 /** What `loadBlood` needs beside the module. */
 export interface BloodOptions<S> {
-	/** The state before the first call. It must have a JSON form. */
+	/** The state before the first call. It must have a JSON form, or
+	 * `loadBlood` rejects with a `TypeError`. */
 	readonly initial: S
 	/** Handlers for the commands the module may ask for. */
 	readonly commands?: BloodCommands
 	/** Hears each failure that has no caller to throw to: a call an
-	 * observation made, a `read` that threw, and a handler that failed. */
+	 * observation made, a `read` that threw or gave a value with no JSON form,
+	 * and a handler that failed. */
 	readonly onError: (error: unknown) => void
 	/** Functions the module imports. Omit for a module with none. */
 	readonly imports?: WebAssembly.Imports
@@ -34,7 +36,8 @@ export interface BloodOptions<S> {
  *
  * It is an observable, so a Svelte view wraps it in `reactive` and a React
  * component passes it to `useObservable`. It notifies once per call that
- * changed the state. An answer with an equal state notifies nothing.
+ * changed the state. An answer whose state has the same JSON text notifies
+ * nothing. Key order is part of that text.
  */
 export interface BloodApp<S> extends Observable {
 	/** The state the last answer gave, or `initial`. Replaced, never mutated.
@@ -47,7 +50,7 @@ export interface BloodApp<S> extends Observable {
 	 * and each command handler. Call it inside a click handler and a command
 	 * that opens the microphone still runs inside the user's gesture. They
 	 * run ahead of any command of an earlier call that still waits. A failed
-	 * call throws a `BloodError`.
+	 * call throws a `BloodError`, and a value with no JSON form a `TypeError`.
 	 */
 	send(exportName: string, value: unknown): void
 	/**
@@ -56,8 +59,9 @@ export interface BloodApp<S> extends Observable {
 	 * which is safe to call twice.
 	 *
 	 * Observations of one target share one attachment, across apps too. The
-	 * last teardown ends it. The binding cannot see an `attach()` the page
-	 * calls itself, so leave the lifetime to one side.
+	 * last teardown ends it. An `attach()` that returns no teardown throws a
+	 * `TypeError`. The binding cannot see an `attach()` the page calls itself,
+	 * so leave the lifetime to one side.
 	 *
 	 * `read` runs at the notification. A reading of `undefined` sends
 	 * nothing. Commands run in a microtask, after the notification ends.

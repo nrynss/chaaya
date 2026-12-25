@@ -484,6 +484,43 @@ describe("sending", () => {
 		])
 	})
 
+	test("a caller's own mistake is a plain TypeError everywhere, never a BloodError", async () => {
+		const cycle: Record<string, unknown> = {}
+		cycle.self = cycle
+		const mistakes = [undefined, () => 1, 1n, cycle]
+		const caught: unknown[] = []
+		const attempt = (action: () => unknown): void => {
+			try {
+				action()
+			} catch (error) {
+				caught.push(error)
+			}
+		}
+		const app = await open({ onError: (error) => caught.push(error) })
+		for (const mistake of mistakes) {
+			attempt(() => app.send("press", mistake))
+			await loadBlood(studio, { initial: mistake, onError: unexpected }).catch((error: unknown) => caught.push(error))
+		}
+		// An undefined reading sends nothing, so it is no mistake.
+		for (const mistake of mistakes.slice(1)) app.observe(new Dial(""), "on_take", () => mistake)
+		const bad = { subscribe: () => () => undefined, attach: () => undefined as unknown as () => void }
+		attempt(() => app.observe(bad, "on_take", () => undefined))
+		expect(caught).toHaveLength(12)
+		for (const error of caught) {
+			expect(error).toBeInstanceOf(TypeError)
+			expect(error).not.toBeInstanceOf(BloodError)
+		}
+	})
+
+	test("the same state in another key order is a change", async () => {
+		const app = await open()
+		app.send("probe_reply", JSON.stringify({ state: blank }))
+		expect(app.version).toBe(0)
+		app.send("probe_reply", '{"state":{"clip":"","take":"","line":"","events":0}}')
+		expect(app.version).toBe(1)
+		expect(app.state).toEqual(blank)
+	})
+
 	test("a value with no JSON form is refused before the call", async () => {
 		const heap = watchHeap()
 		const app = await open()

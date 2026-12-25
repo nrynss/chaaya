@@ -130,8 +130,10 @@ recordButton.onclick = () => app.send("press", "record")
   module with no imports needs none here. Pass `imports` for one that has some.
 - **`app.state`** is the state the last answer gave. `app` is an observable, so
   a Svelte view reads `reactive(app).state` and a React component calls
-  `useObservable(app)`. One changed state is one notification. An equal state
-  notifies nothing. The binding does not check the state against its type.
+  `useObservable(app)`. One changed state is one notification. A state with
+  the same JSON text as the last one notifies nothing. Key order is part of that
+  text, so write `initial` in the field order of the module's struct. The
+  binding does not check the state against its type.
 - **`app.send(name, value)`** sends one value, such as a button press.
 - **`app.observe(target, name, read)`** sends `read(target)` once now and once
   per notification. It attaches the target when the target has an `attach`. It
@@ -213,7 +215,8 @@ When the order matters, let one answer carry both commands.
 
 ### Errors
 
-Every failure of the binding is a `BloodError`. Branch on `code`.
+A failure of the module, its wire, or a command is a `BloodError`. Branch on
+`code`.
 
 | Code | Meaning | The module afterwards |
 | --- | --- | --- |
@@ -228,13 +231,20 @@ Every failure of the binding is a `BloodError`. Branch on `code`.
 | `trap` | The call did not return. `cause` holds what stopped it. | Broken |
 | `trapped` | An earlier call trapped, so this one never ran. | Broken |
 
+A caller's own mistake is a plain `TypeError` instead. There are two: a value
+with no JSON form, such as `undefined` or a cycle, and an `attach()` that
+returns no teardown. An error that `read` or `attach()` throws passes through
+unchanged.
+
 A failed call changes no state and runs no command. That includes a `malformed`
 answer and an `unknown_command`, because the whole answer is checked first.
 
-`send`, `call`, and `loadBlood` throw. An observation has no caller to throw to,
-and neither does a handler, so those failures go to `onError`. So does an error
-`read` throws. Handle them there. A listener that throws is only logged by most
-Chaaya classes, and a recording session drops the error.
+`send`, `call`, and `loadBlood` throw. So does `observe` for a missing export and
+a bad `attach()`. A reading has no caller to throw to, and neither does a
+handler, so those failures go to `onError`. So does an error `read` throws, and
+the `TypeError` for a reading with no JSON form. Handle them there. A listener
+that throws is only logged by most Chaaya classes, and a recording session drops
+the error.
 
 A trap skips the cleanup of every frame it crosses, so the memory can no longer
 be trusted. An exception from an imported page function does the same, an

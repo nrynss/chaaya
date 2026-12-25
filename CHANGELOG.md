@@ -12,8 +12,9 @@ Work merged since the last tag sits under Unreleased.
   holds the state it computes. `observe` sends an observable's changes to an
   export, `send` sends what the user did, and `call` moves plain bytes. The
   answer carries the next state and named commands, which the app maps to
-  handlers. `BloodError` carries a `code` for a refusal, a trap, a malformed
-  answer, and each other failure. It adds no dependency.
+  handlers. Observations of one target share one attachment. `BloodError`
+  carries a `code` for each failure of the module, its wire, or a command. A
+  caller's own mistake is a `TypeError`. It adds no dependency.
 - The wire and a compiled Blood example in `docs/bindings.md`.
 
 ## 0.7.0 - 2026-12-12 (tag `v0.7.0`)

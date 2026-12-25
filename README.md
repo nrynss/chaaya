@@ -137,9 +137,11 @@ Published as `@nrynss/chaaya`.
   observable's changes to an export, and one call serves a stream, a recording
   session, and a player. `send(name, value)` sends what the user did. The
   answer carries the next state and named commands, which the app maps to
-  handlers. Every failure is a `BloodError` with a `code`. A trapped module
-  takes no more calls. It is for behaviour data, not raw audio samples. It adds
-  no dependency.
+  handlers. A failure of the module, its wire, or a command is a `BloodError`
+  with a `code`. A caller's own mistake is a `TypeError`: a value with no JSON
+  form, or an `attach()` that returns no teardown. Observations of one target
+  share one attachment. A trapped module takes no more calls. It is for
+  behaviour data, not raw audio samples. It adds no dependency.
 - `@nrynss/chaaya/sveltekit`: form-action mappers for `ApiError`, and
   `createJobStreamResponse` for a `text/event-stream` `+server.ts`. Optional
   `@sveltejs/kit` peer.

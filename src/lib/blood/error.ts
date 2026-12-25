@@ -35,7 +35,12 @@ export interface BloodErrorDetail {
 	readonly cause?: unknown
 }
 
-/** Every failure of the binding. Branch on `code`. */
+/**
+ * A failure of the module, its wire, or a command. Branch on `code`.
+ *
+ * A caller's own mistake is a plain `TypeError` instead: a value with no JSON
+ * form, or an `attach()` that returns no teardown.
+ */
 export class BloodError extends Error {
 	readonly code: BloodErrorCode
 	/** The export the failed call named, when there was one. */
