@@ -1,0 +1,85 @@
+namespace studio
+
+/// What the page shows. The page keeps it between calls and sends it back with each one.
+@derive(std.Json, Eq)
+pub struct View { events: u64, line: str, take: str, clip: str }
+
+/// A request to the page, which maps `name` to a handler and passes it `data`.
+@derive(std.Json, Eq)
+pub struct Command { name: str, data: str }
+
+/// The answer to a call.
+@derive(std.Json, Eq)
+pub struct Step { state: View, commands: Vec<Command> }
+
+/// One server event, as the page read it from the stream.
+@derive(std.Json)
+pub struct Event { name: str, data: str }
+
+@derive(std.Json)
+pub struct EventCall { state: View, value: Event }
+
+@derive(std.Json)
+pub struct TextCall { state: View, value: str }
+
+/// Shows the event. A `cue` event also asks the page to load the clip it names.
+fn event_step(move call: EventCall) -> Step {
+    let events = call.state.events + 1
+    let line = "${call.value.name}: ${call.value.data}"
+    let commands: Vec<Command> = if call.value.name == "cue" {
+        [Command { name: "load", data: call.value.data.clone() }]
+    } else {
+        []
+    }
+    Step { state: View { events, line, ..call.state }, commands }
+}
+
+/// Asks the page to act. The view moves later, when the page reports what happened.
+fn press_step(move call: TextCall) -> Step {
+    Step { state: call.state, commands: [Command { name: call.value, data: "" }] }
+}
+
+@export("on_event")
+pub fn on_event(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    match try std.json.decode<EventCall>(input.to_str() ?? "") {
+        .Ok(call) => chaaya.wire.answer(std.json.encode(event_step(move call)))
+        .Err(_) => chaaya.wire.refuse("on_event needs a view and an event")
+    }
+}
+
+@export("on_take")
+pub fn on_take(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    match try std.json.decode<TextCall>(input.to_str() ?? "") {
+        .Ok(call) => {
+            let state = View { take: call.value, ..call.state }
+            chaaya.wire.answer(std.json.encode(Step { state, commands: [] }))
+        }
+        .Err(_) => chaaya.wire.refuse("on_take needs a view and a phase")
+    }
+}
+
+@export("on_clip")
+pub fn on_clip(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    match try std.json.decode<TextCall>(input.to_str() ?? "") {
+        .Ok(call) => {
+            let state = View { clip: call.value, ..call.state }
+            chaaya.wire.answer(std.json.encode(Step { state, commands: [] }))
+        }
+        .Err(_) => chaaya.wire.refuse("on_clip needs a view and a clip state")
+    }
+}
+
+@export("press")
+pub fn press(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    match try std.json.decode<TextCall>(input.to_str() ?? "") {
+        .Ok(call) => chaaya.wire.answer(std.json.encode(press_step(move call)))
+        .Err(_) => chaaya.wire.refuse("press needs a view and a control")
+    }
+}
+
+test "a cue asks for its clip" {
+    let state = View { events: 1, line: "", take: "idle", clip: "" }
+    let step = event_step(EventCall { state, value: Event { name: "cue", data: "/a.wav" } })
+    assert step.state == View { events: 2, line: "cue: /a.wav", take: "idle", clip: "" }
+    assert step.commands == [Command { name: "load", data: "/a.wav" }]
+}

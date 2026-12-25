@@ -1,0 +1,22 @@
+namespace chaaya.wire
+
+/// The module's own allocator, and a copy into its memory. Both link inside the module.
+extern service Heap {
+    fn alloc(size: std.ffi.CSize, align: std.ffi.CSize) -> u32 = "blood_alloc"
+    fn copy(to: u32, @ptr from: [u8], size: std.ffi.CSize) -> u32 = "memcpy"
+}
+
+/// Hands bytes to the page, which copies and frees them. An empty answer is 0.
+pub fn answer(bytes: [u8]) -> u64 needs { Heap } {
+    let size = bytes.len()
+    if size == 0 { return 0 }
+    let at = Heap.alloc(std.ffi.CSize.from_u64(size), std.ffi.CSize.from_u64(16))
+    assert at != 0
+    let _ = Heap.copy(at, bytes, std.ffi.CSize.from_u64(size))
+    at.to_u64() | (size << 32)
+}
+
+/// Refuses the call and says why. The top bit marks a refusal.
+pub fn refuse(reason: str) -> u64 needs { Heap } {
+    answer(reason) | (1 << 63)
+}

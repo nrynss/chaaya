@@ -1,6 +1,6 @@
 {
   "name": "@nrynss/chaaya",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A Svelte 5 kit of behaviour, not looks. Each app keeps its own visual identity.",
   "license": "Apache-2.0",
   "private": false,
@@ -61,6 +61,10 @@
     "./react": {
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
+    },
+    "./blood": {
+      "types": "./dist/blood/index.d.ts",
+      "default": "./dist/blood/index.js"
     },
     "./sse": {
       "types": "./dist/core/sse/index.d.ts",

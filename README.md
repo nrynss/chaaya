@@ -2,8 +2,8 @@
 
 > **Chaaya** (ഛായ): likeness, shade.
 
-A framework-neutral kit of behaviour, not looks, with Svelte 5 and React
-bindings. Each app that uses it keeps its own visual identity. Chaaya supplies
+A framework-neutral kit of behaviour, not looks, with Svelte 5, React, and
+Blood bindings. Each app that uses it keeps its own visual identity. Chaaya supplies
 the parts that are hard to get right and the same in every app.
 
 Chaaya is a kit, not a backend SDK. A product's wire contract does not live in
@@ -68,7 +68,8 @@ What the kit covers, and what it does not:
   (`ApiErrorParser`).
 - **Framework:** none in the core. Every stateful class is an observable on
   `@nrynss/chaaya/core`. `@nrynss/chaaya/svelte` binds it to Svelte 5 and
-  `@nrynss/chaaya/react` to React. See [docs/bindings.md](docs/bindings.md).
+  `@nrynss/chaaya/react` to React. `@nrynss/chaaya/blood` connects a Blood
+  WebAssembly module to the same observables. See [docs/bindings.md](docs/bindings.md).
 
 The written page is [docs/scope.md](docs/scope.md).
 
@@ -130,6 +131,17 @@ Published as `@nrynss/chaaya`.
   `useAttached(x)` calls `x.attach()` after mount and runs the teardown a
   microtask after unmount, so Strict Mode's remount keeps one live
   attachment. Needs React 18 or later, an optional peer.
+- `@nrynss/chaaya/blood`: the Blood binding. `loadBlood(source, options)`
+  loads a Blood module compiled to WebAssembly and returns an observable that
+  holds the state the module computes. `observe(target, name, read)` sends an
+  observable's changes to an export, and one call serves a stream, a recording
+  session, and a player. `send(name, value)` sends what the user did. The
+  answer carries the next state and named commands, which the app maps to
+  handlers. A failure of the module, its wire, or a command is a `BloodError`
+  with a `code`. A caller's own mistake is a `TypeError`: a value with no JSON
+  form, or an `attach()` that returns no teardown. Observations of one target
+  share one attachment. A trapped module takes no more calls. It is for
+  behaviour data, not raw audio samples. It adds no dependency.
 - `@nrynss/chaaya/sveltekit`: form-action mappers for `ApiError`, and
   `createJobStreamResponse` for a `text/event-stream` `+server.ts`. Optional
   `@sveltejs/kit` peer.
@@ -224,8 +236,8 @@ is styled only by the reference stylesheet, so the behaviour shows without
 suggesting a look.
 
 - [scope](/docs/scope): what Chaaya covers (SSE over fetch, upload shapes) and what it does not.
-- [bindings](/docs/bindings): the `Observable` contract, the Svelte and React
-  bindings, and how to write one for another framework. The written page is
+- [bindings](/docs/bindings): the `Observable` contract, the Svelte, React, and
+  Blood bindings, and how to write one for another framework. The written page is
   [docs/bindings.md](docs/bindings.md).
 - [Migrating from 0.5 to 0.6](docs/migrating-0.6.md): wrap every instance in
   `reactive`, take the teardown `attach()` returns, and the other 0.6 breaks.
@@ -315,8 +327,8 @@ snapshot that omits the counter and the stage is another.
 ## Status
 
 Published on [npm](https://www.npmjs.com/package/@nrynss/chaaya) as
-`@nrynss/chaaya`. The current release is `0.7.0`, matching the frozen
-`api/0.7.0/` record and tag `v0.7.0`.
+`@nrynss/chaaya`. The current release is `0.8.0`, matching the frozen
+`api/0.8.0/` record and tag `v0.8.0`.
 
 ```sh
 npm install @nrynss/chaaya
@@ -326,10 +338,10 @@ npm install @nrynss/chaaya
 
 `api/<version>/` is the frozen public declarations for a version that has
 been tagged. It is history, not a copy that every pull request refreshes.
-`api/0.1.0` through `api/0.7.0` stay. Nothing in those directories is
+`api/0.1.0` through `api/0.8.0` stay. Nothing in those directories is
 rewritten.
 
-`api/0.7.0/` is the freeze for this release. The gate diffs `dist` against
+`api/0.8.0/` is the freeze for this release. The gate diffs `dist` against
 that record. It fails if a published record changes, and it fails if
 `package.json` is not strictly newer than every frozen record. The packed
 tarball is still typechecked. A record that exists must match the build,
@@ -338,7 +350,7 @@ exports. Before `1.0.0` a minor bump may remove declarations (`0.2.4` to
 `0.3.0`). A patch may not. From `1.0.0` only a major bump may remove them.
 
 The next freeze needs a package bump first. `tools/freeze-api.sh` refuses
-to overwrite `api/0.7.0/`. To add public declarations after a release,
+to overwrite `api/0.8.0/`. To add public declarations after a release,
 move `package.json` (and the lockfile root versions) to the next version
 with no record yet. The gate then defers the byte diff until that version
 is frozen.

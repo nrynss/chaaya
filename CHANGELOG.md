@@ -3,6 +3,24 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
+## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
+
+0.8.0 adds a binding for apps written in Blood. The release is additive.
+Every declaration in `api/0.7.0/` is unchanged. `api/0.8.0/` is the frozen
+record for this release.
+
+### Added
+
+- `@nrynss/chaaya/blood`, a binding for an app written in Blood and compiled to
+  WebAssembly. `loadBlood` loads the module and returns an observable that
+  holds the state it computes. `observe` sends an observable's changes to an
+  export, `send` sends what the user did, and `call` moves plain bytes. The
+  answer carries the next state and named commands, which the app maps to
+  handlers. Observations of one target share one attachment. `BloodError`
+  carries a `code` for each failure of the module, its wire, or a command. A
+  caller's own mistake is a `TypeError`. It adds no dependency.
+- The wire and a compiled Blood example in `docs/bindings.md`.
+
 ## 0.7.0 - 2026-12-12 (tag `v0.7.0`)
 
 0.7.0 adds bounded SSE event history and unit-independent timeline axis

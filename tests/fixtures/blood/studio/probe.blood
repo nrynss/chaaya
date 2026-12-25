@@ -1,0 +1,53 @@
+// Exports the binding's tests drive on purpose into each corner of the wire.
+namespace studio.probe
+
+/// Answers the bytes it was sent.
+@export("probe_echo")
+pub fn probe_echo(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    chaaya.wire.answer(input)
+}
+
+@derive(std.Json)
+pub struct Reply { value: str }
+
+/// Answers the text in `value` as it stands, so a test can script any answer.
+@export("probe_reply")
+pub fn probe_reply(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    match try std.json.decode<Reply>(input.to_str() ?? "") {
+        .Ok(call) => chaaya.wire.answer(call.value)
+        .Err(_) => chaaya.wire.refuse("probe_reply needs a text value")
+    }
+}
+
+/// Answers as many bytes as the decimal input says. Byte i holds i modulo 251.
+@export("probe_fill")
+pub fn probe_fill(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    let size = std.num.parse_u64(input.to_str() ?? "") ?? 0
+    let bytes = Vec.with_capacity<u8>(size)
+    for i in 0..size { bytes.push((i % 251).to_u8()) }
+    chaaya.wire.answer(bytes)
+}
+
+/// Refuses, and gives the input as the reason.
+@export("probe_refuse")
+pub fn probe_refuse(input: [u8]) -> u64 needs { chaaya.wire.Heap } {
+    chaaya.wire.refuse(input.to_str() ?? "")
+}
+
+/// Reads past the end of its input, which traps.
+@export("probe_trap")
+pub fn probe_trap(input: [u8]) -> u64 {
+    input[input.len()].to_u64()
+}
+
+/// Returns the decimal input as the packed answer itself, so a test can forge one.
+@export("probe_forge")
+pub fn probe_forge(input: [u8]) -> u64 {
+    std.num.parse_u64(input.to_str() ?? "") ?? 0
+}
+
+/// Returns a u32, which is not the wire's answer type.
+@export("probe_narrow")
+pub fn probe_narrow(input: [u8]) -> u32 {
+    input.len().to_u32()
+}
