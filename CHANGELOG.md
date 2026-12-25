@@ -3,7 +3,11 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
-## Unreleased
+## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
+
+0.8.0 adds a binding for apps written in Blood. The release is additive.
+Every declaration in `api/0.7.0/` is unchanged. `api/0.8.0/` is the frozen
+record for this release.
 
 ### Added
 
