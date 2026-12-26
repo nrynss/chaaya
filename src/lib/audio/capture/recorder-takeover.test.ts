@@ -318,7 +318,8 @@ describe("a second stop", () => {
 			if (take.state === "recording" && take.countdown === 0) take.reset()
 		})
 		await take.stop()
-		expect([take.state, seen.stops]).toEqual(["idle", 0])
+		await tick()
+		expect([take.state, take.result, seen.stops]).toEqual(["idle", null, 0])
 	})
 })
 

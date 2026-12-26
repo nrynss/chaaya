@@ -25,6 +25,8 @@
 	})
 
 	const TONE_SECONDS = 20 * 60
+	/** How much of the audible tone the meter reads at most, in seconds. */
+	const READ_SECONDS = 1
 	const SAMPLE_RATE = 48000
 	const BUCKETS = TONE_SECONDS * 20
 	/** A full scale sine, so the peak meter reads zero dBFS. The generator
@@ -123,13 +125,14 @@
 			source.start()
 			/* A slow renderer can hand back a window that still holds a start up
 			 * underrun, so the meter is read until it reports a live signal. The
-			 * strongest window wins, because a gap only lowers a reading. */
+			 * strongest window wins, because a gap only lowers a reading. The
+			 * audio clock bounds the wait, because it carries the tone. */
+			const lastReadAt = context.currentTime + READ_SECONDS
 			let tone = live.read()
-			for (let attempt = 0; attempt < 12; attempt += 1) {
-				await wait(50)
+			while (tone.rmsDb <= -6 && context.currentTime < lastReadAt) {
+				await wait(20)
 				const next = live.read()
 				if (next.rmsDb > tone.rmsDb) tone = next
-				if (tone.rmsDb > -6) break
 			}
 			source.stop()
 			source.disconnect()
