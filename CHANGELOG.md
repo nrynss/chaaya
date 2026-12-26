@@ -14,6 +14,9 @@ Work merged since the last tag sits under Unreleased.
 - A PCM take that ends while it starts, through `reset()` or a lost track,
   no longer wires audio nodes. Those nodes stayed connected on a supplied
   context, and they could replace the nodes of a newer take.
+- `AudioPlayer` keeps a seek, a pause, or a play made while it swaps an
+  expired source for a fresh one. The recovery used to put back the position
+  and the play state it found at the failure.
 
 ### Changed
 

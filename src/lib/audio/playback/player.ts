@@ -91,6 +91,16 @@ interface PlayerState {
 	rate: number
 }
 
+/** What a source recovery restores once the fresh source loads. A seek, a
+ * pause, or a play made meanwhile updates it, so the recovery ends where the
+ * caller last asked and not where the failure struck. */
+interface Interruption {
+	/** The position a seek asked for since the failure, or null. */
+	seek: number | null
+	/** Whether the fresh source plays on. */
+	resume: boolean
+}
+
 /** True when two span lists hold the same spans. A progress event that
  * buffered nothing new keeps the old list and notifies nothing. */
 function sameSpans(a: readonly BufferedSpan[], b: readonly BufferedSpan[]): boolean {
@@ -133,6 +143,7 @@ export class AudioPlayer extends Notifier {
 	#unlocking: Promise<boolean> | null = null
 	#loaded: string | null = null
 	#resolutions = 0
+	#interruption: Interruption | null = null
 
 	/** Build a player. Pass an element the caller owns to drive it, or
 	 * nothing to let the player create its own audio element. */
@@ -215,6 +226,7 @@ export class AudioPlayer extends Notifier {
 		const element = this.#ensureElement()
 		this.#loaded = source
 		this.#resolutions = 0
+		this.#interruption = null
 		this.#write({ source, playing: false, currentTime: 0, duration: 0, buffered: [], error: null })
 		element.src = source
 		element.load()
@@ -224,12 +236,14 @@ export class AudioPlayer extends Notifier {
 	seek(seconds: number): void {
 		const element = this.#element
 		if (!element) return
+		if (this.#interruption) this.#interruption.seek = seconds
 		element.currentTime = seconds
 		this.#write({ currentTime: element.currentTime })
 	}
 
 	/** Pause the element. */
 	pause(): void {
+		if (this.#interruption) this.#interruption.resume = false
 		this.#element?.pause()
 	}
 
@@ -250,6 +264,7 @@ export class AudioPlayer extends Notifier {
 			this.#write({ lastPlayError: { name: "UnknownError", message: "No element to play." } })
 			return false
 		}
+		if (this.#interruption) this.#interruption.resume = true
 		try {
 			await element.play()
 			this.#write({ lastPlayError: null })
@@ -402,9 +417,10 @@ export class AudioPlayer extends Notifier {
 			this.#write({ error: { failure: "output", message: media.message } })
 			return
 		}
-		const resume = this.#state.playing
+		const interruption: Interruption = { seek: null, resume: this.#state.playing }
+		this.#interruption = interruption
 		this.#write({ playing: false })
-		void this.#handle(media, source, resume)
+		void this.#handle(media, source, interruption)
 	}
 
 	/** Classify the failure, then publish it if the source still stands. A
@@ -413,7 +429,7 @@ export class AudioPlayer extends Notifier {
 	 * fresh source heals it. A decode failure never recovers, because a new
 	 * signature cannot fix bytes the browser already refused to read. A
 	 * source swap during the check makes the result stale. */
-	async #handle(media: MediaError, source: string, resume: boolean): Promise<void> {
+	async #handle(media: MediaError, source: string, interruption: Interruption): Promise<void> {
 		const failure = await this.#classify(media.code, source)
 		if (this.#loaded !== source) return
 		if (
@@ -421,9 +437,10 @@ export class AudioPlayer extends Notifier {
 			this.resolveSource &&
 			this.#resolutions < this.resolveBudget
 		) {
-			await this.#recover(source, resume)
+			await this.#recover(source, interruption)
 			return
 		}
+		this.#interruption = null
 		this.#write({ error: { failure, message: media.message } })
 	}
 
@@ -434,11 +451,12 @@ export class AudioPlayer extends Notifier {
 	}
 
 	/** Swap an expired source for a fresh one and restore the position and
-	 * the play or pause state the error interrupted. A resolver that keeps
-	 * refusing spends the budget, and the last refusal publishes through
-	 * the existing failure shape. A source swap meanwhile makes the answer
-	 * stale, so the run stops there. */
-	async #recover(source: string, resume: boolean): Promise<void> {
+	 * the play or pause state the error interrupted. A seek, a pause, or a
+	 * play the caller made meanwhile wins over what the error interrupted.
+	 * A resolver that keeps refusing spends the budget, and the last refusal
+	 * publishes through the existing failure shape. A source swap meanwhile
+	 * makes the answer stale, so the run stops there. */
+	async #recover(source: string, interruption: Interruption): Promise<void> {
 		const element = this.#element
 		const resolve = this.resolveSource
 		if (!element || !resolve) return
@@ -450,6 +468,7 @@ export class AudioPlayer extends Notifier {
 			fresh = await resolve()
 		} catch (error) {
 			if (this.#loaded !== source) return
+			this.#interruption = null
 			this.#write({ playing: false, error: { failure: "network", message: String(error) } })
 			return
 		}
@@ -461,14 +480,23 @@ export class AudioPlayer extends Notifier {
 		 * second one, and one that honours the first repeats the same
 		 * value. */
 		const restore = (): void => {
-			element.currentTime = position
+			element.currentTime = interruption.seek ?? position
 			this.#write({ currentTime: element.currentTime })
 		}
 		element.src = fresh
 		element.load()
 		restore()
-		element.addEventListener("loadedmetadata", restore, { once: true })
-		if (resume) {
+		element.addEventListener(
+			"loadedmetadata",
+			() => {
+				// Another load or a newer failure owns the element by now.
+				if (this.#interruption !== interruption) return
+				restore()
+				this.#interruption = null
+			},
+			{ once: true }
+		)
+		if (interruption.resume) {
 			try {
 				await element.play()
 				this.#write({ lastPlayError: null })
