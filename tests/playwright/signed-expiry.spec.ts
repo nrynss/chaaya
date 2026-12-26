@@ -26,10 +26,12 @@ async function readNumber(page: Page, id: string): Promise<number> {
 /** Open the harness once its buttons answer. Play the run's entry source
  * and expire every signed URL the entry minted. The test route drives
  * expiry, never a sleep. The run id isolates the token, so parallel
- * checks never share an expiry. */
-async function playThenExpire(page: Page, run: string): Promise<void> {
+ * checks never share an expiry. An engine reading ahead can meet the expiry
+ * at once, so a run that recovers enables recovery before the expiry. */
+async function playThenExpire(page: Page, run: string, recover = false): Promise<void> {
 	await page.goto("/tests/signed")
 	await expect(page.getByTestId("play")).toBeEnabled()
+	if (recover) await page.getByTestId("recover").click()
 	await page.getByTestId("source").fill(`/tests/signed/entry?run=${run}`)
 	await page.getByTestId("play").click()
 	await expect(page.getByTestId("playing")).toHaveText("true")
@@ -44,8 +46,7 @@ test("a seek past expiry recovers at the same position in every engine", async (
 	page
 }, testInfo) => {
 	const traffic = watchTraffic(page)
-	await playThenExpire(page, `recover-${testInfo.project.name}`)
-	await page.getByTestId("recover").click()
+	await playThenExpire(page, `recover-${testInfo.project.name}`, true)
 
 	await page.getByTestId("seek-target").fill(String(SEEK_SECONDS))
 	await page.getByTestId("seek").click()
