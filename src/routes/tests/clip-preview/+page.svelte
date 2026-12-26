@@ -52,6 +52,10 @@
 			context: next,
 			element: video,
 			destination: tap,
+			/* A busy host lets the video clock slip. The scheduler would then
+			 * follow it and move the second beep. This check reads the gap
+			 * inside one schedule, so no drift may start another. */
+			tolerance: Number.POSITIVE_INFINITY,
 			onSkipped: (_key, reason) => {
 				skippedReason = reason
 			}
