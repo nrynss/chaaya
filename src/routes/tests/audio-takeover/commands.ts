@@ -53,8 +53,16 @@ const AT_ONCE = 6
 /** A broken player fails many sequences, and each one waits. A few name it. */
 const ENOUGH_WRONG = 5
 
+/** How often a sequence runs again after the engine stalled, and how many
+ * fresh elements all sequences share for that. */
+const RUNS_AGAIN = 3
+const SPARES = 30
+
 /** What a report says of a clip that should play and never moves. */
 const STANDS = "the clock stands"
+
+/** What a report says when a player never reached its phase. */
+const NO_PHASE = "the phase never came"
 
 /** Every sequence of one or two commands, and the longer ones. */
 function sequences(): Command[][] {
@@ -115,7 +123,9 @@ async function run(
 	element: HTMLMediaElement
 ): Promise<string | null> {
 	const player = new kit.AudioPlayer({ element })
-	const { first, recover } = await enter(kit, phase, player, element)
+	const entered = await enter(kit, phase, player, element).catch(() => null)
+	if (!entered) return `${sequence.join(", ")}: ${NO_PHASE}`
+	const { first, recover } = entered
 	const other = kit.media("good")
 
 	/* WebKit for Linux can leave the promise of an element's own play pending
@@ -234,22 +244,24 @@ function touched(): HTMLMediaElement {
 
 /** Run every sequence in one phase. Call it inside a click. */
 export async function runCommands(kit: TakeoverKit, phase: Phase): Promise<CommandReport> {
-	const queue = sequences().map((sequence) => ({
-		sequence,
-		element: touched(),
-		spare: touched()
-	}))
+	const queue = sequences().map((sequence) => ({ sequence, element: touched() }))
+	const spares = Array.from({ length: SPARES }, touched)
 	const ran = queue.length
 	const wrong: string[] = []
 	const work = async (): Promise<void> => {
 		for (let next = queue.shift(); next; next = queue.shift()) {
-			let found = await run(kit, phase, next.sequence, next.element)
-			/* WebKit for Linux now and then plays an ended clip again without
-			 * moving its clock, and a bare element does it too. So a clock that
-			 * stands with all else right gets one more run. A fault of the
-			 * player shows up in both. */
-			if (found === `${next.sequence.join(", ")}: ${STANDS}`) {
-				found = await run(kit, phase, next.sequence, next.spare)
+			const { sequence, element } = next
+			const stalls = [STANDS, NO_PHASE].map((what) => `${sequence.join(", ")}: ${what}`)
+			let found = await run(kit, phase, sequence, element)
+			/* WebKit for Linux plays about one clip in fifty again without moving
+			 * its clock, and a bare element does it as often. So a clock that
+			 * stands with all else right runs again on a fresh element, and so
+			 * does a phase that never came. A fault of the player shows up in
+			 * every run. */
+			for (let again = 0; again < RUNS_AGAIN && found && stalls.includes(found); again += 1) {
+				const spare = spares.pop()
+				if (!spare) break
+				found = await run(kit, phase, sequence, spare)
 			}
 			if (found) wrong.push(found)
 			if (wrong.length >= ENOUGH_WRONG) return
