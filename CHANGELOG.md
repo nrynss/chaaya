@@ -43,17 +43,31 @@ this release.
   to a listener that loads another source. The old recovery used to replace the
   new load.
 - `play()` answers for the source that ends up playing. It used to answer false
-  when a recovery then played the fresh source.
+  when a recovery then played the fresh source. So a play made during a
+  recovery waits until that recovery ends. It waits for good when
+  `resolveSource` never answers. A pause or another load frees it.
+- A failure that no recovery repairs now pauses the element. Firefox used to
+  play out what it had buffered while `playing` said false.
 - A pause or another load that cuts a play short no longer sets
   `lastPlayError`. The play still answers false.
 - A pause or a load right after a play wins. The play used to wait for the
   unlock and then start anyway. The first gesture still unlocks the element.
+- `play()` with a new address loads it at once, before the unlock ends. So a
+  `seek()` right after it holds, and a later `play()` without an address
+  plays it. A refused unlock now leaves that address loaded.
 - The first play keeps a seek made before it, and the unlock puts a loaded
   source back. The silent clip that unlocks the element used to drop both, and
-  its own events used to reach the published state.
+  its events and its position used to reach the published state.
+- A seek made before a source has its metadata no longer moves the source
+  loaded after it.
+- A clip that ended before its source needed a recovery comes back at its
+  beginning, so the next play starts there.
 - `play()` answers false at once on a source that failed for good. After a lost
   transfer it used to stay pending forever in Chromium and Firefox. Load the
   source again to retry it.
+- The upload client and the peaks worker client run in a browser without
+  `Promise.withResolvers`, such as Safari before 17.4, Chrome before 119, and
+  Firefox before 121.
 
 ### Changed
 
