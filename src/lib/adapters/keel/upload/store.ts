@@ -19,29 +19,29 @@ const chunkStore = "chunks"
 const lastIndex = Number.MAX_SAFE_INTEGER
 
 function openDatabase(): Promise<IDBDatabase> {
-	const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>()
-	const request = indexedDB.open(databaseName, version)
-	request.onupgradeneeded = () => {
-		const database = request.result
-		if (!database.objectStoreNames.contains(sessionStore)) {
-			database.createObjectStore(sessionStore, { keyPath: "id" })
+	return new Promise((resolve, reject) => {
+		const request = indexedDB.open(databaseName, version)
+		request.onupgradeneeded = () => {
+			const database = request.result
+			if (!database.objectStoreNames.contains(sessionStore)) {
+				database.createObjectStore(sessionStore, { keyPath: "id" })
+			}
+			if (!database.objectStoreNames.contains(chunkStore)) {
+				database.createObjectStore(chunkStore, { keyPath: ["id", "index"] })
+			}
 		}
-		if (!database.objectStoreNames.contains(chunkStore)) {
-			database.createObjectStore(chunkStore, { keyPath: ["id", "index"] })
-		}
-	}
-	request.onsuccess = () => resolve(request.result)
-	request.onerror = () => reject(request.error ?? new Error("the upload database did not open"))
-	return promise
+		request.onsuccess = () => resolve(request.result)
+		request.onerror = () => reject(request.error ?? new Error("the upload database did not open"))
+	})
 }
 
 /** Await one request, and reject when the database refuses it. */
 function settled<T>(request: IDBRequest<T>): Promise<T> {
-	const { promise, resolve, reject } = Promise.withResolvers<T>()
-	request.onsuccess = () => resolve(request.result)
-	request.onerror = () =>
-		reject(request.error ?? new Error("the upload database refused the request"))
-	return promise
+	return new Promise((resolve, reject) => {
+		request.onsuccess = () => resolve(request.result)
+		request.onerror = () =>
+			reject(request.error ?? new Error("the upload database refused the request"))
+	})
 }
 
 /**

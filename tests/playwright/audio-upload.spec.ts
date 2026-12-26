@@ -154,6 +154,12 @@ function digestOf(bytes: Buffer): string {
  * records this skip, and the reason travels with it. */
 test.skip(({ browserName }) => browserName === "webkit", "WebKitGTK headless defines no MediaRecorder, so the take records nothing and no upload starts.")
 
+/* Browsers that record and upload fine may lack this function, so the library
+ * works without it. */
+test.beforeEach(async ({ page }) => {
+	await page.addInitScript(() => Reflect.deleteProperty(Promise, "withResolvers"))
+})
+
 test("a take streams in chunks through a brief network drop and arrives whole", async ({
 	page,
 	context
@@ -169,6 +175,9 @@ test("a take streams in chunks through a brief network drop and arrives whole", 
 		const capturedBeforeDrop = await count(page, "captured")
 
 		await context.setOffline(true)
+		/* The signal starts inside the drop, so every marker is captured after
+		 * the network went away, however late this step runs. */
+		await page.getByTestId("signal").click()
 		/* A retry means the client felt the drop and is trying again. */
 		await expect(page.getByTestId("retries")).not.toHaveText("0")
 		/* The capture keeps producing while the network is down, so the blocks
@@ -178,6 +187,9 @@ test("a take streams in chunks through a brief network drop and arrives whole", 
 		)
 		await context.setOffline(false)
 
+		/* The page lets the take stop once the audio clock carried the whole
+		 * signal by. So neither a slow host nor a long drop cuts it short. */
+		await page.getByTestId("stop").click()
 		await expect(page.getByTestId("phase")).toHaveText("done", { timeout: 60_000 })
 		expect(await text(page, "failure")).toBe("")
 		expect(await count(page, "pending")).toBe(0)

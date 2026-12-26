@@ -19,16 +19,17 @@
 		video?: boolean
 	}
 
-	/** How long a take runs before it stops itself. The generated signal runs
-	 * shorter, so a take covers every marker the signal carries. */
+	/** How far the audio clock runs past the start of the signal before the
+	 * page stops a take. The generated signal runs shorter, so a take covers
+	 * every marker the signal carries, however slow the host is. */
 	const TAKE_SECONDS = 2
+
+	/** How long a take may run before it stops itself. A take ends on the audio
+	 * clock, by a check, or in a reload, so the span only bounds a runaway. */
+	const TAKE_LIMIT_SECONDS = 30
 
 	/** The name a browser gives the refusal of a microphone grant. */
 	const REFUSAL_NAME = "NotAllowedError"
-
-	/** How long a streaming take runs before it stops itself. A check stops
-	 * it early or reloads mid take, so the span only bounds a runaway. */
-	const STREAM_TAKE_SECONDS = 30
 
 	/** The longest chunk the streaming check uploads with. Raw frames fill
 	 * chunks fast, so a wide chunk keeps a short take under the fixture
@@ -42,6 +43,10 @@
 	let microphone = $state<GeneratedMicrophone | null>(null)
 	let startElapsed = $state(0)
 	let stopElapsed = $state(0)
+	/** The clock when the page asked a take to stop. The take ends between
+	 * this reading and the one above, because the audio thread runs on until
+	 * the request reaches it. */
+	let stopAsked = $state(0)
 	let stream: MediaStream | null = null
 	let sharedContext: AudioContext | null = null
 	let ownedContextState = $state("none")
@@ -57,6 +62,7 @@
 	let uploadReceipt = $state("")
 	let uploadFailure = $state("")
 	let resumed = $state(false)
+	let signalWatch: ReturnType<typeof setInterval> | undefined
 	let streaming = false
 	let streamBytes: Uint8Array<ArrayBuffer>[] = []
 	let uploader: ChunkUploader | null = null
@@ -70,6 +76,7 @@
 	async function start(mode: CaptureMode, refused = false): Promise<void> {
 		startElapsed = 0
 		stopElapsed = 0
+		stopAsked = 0
 		const owned = mode === "pcm" && page.url.searchParams.get("context") === "owned"
 		// The owned flow starts the signal only after the product's own path
 		// has carried three sounding chunks, so the pipeline is stably
@@ -105,7 +112,7 @@
 			} : undefined,
 			context: mode === "pcm" && !owned
 				? sharedContext ?? undefined : undefined,
-			autoStopSeconds: TAKE_SECONDS
+			autoStopSeconds: TAKE_LIMIT_SECONDS
 		}))
 		recorder = next
 		const Context = globalThis.AudioContext
@@ -134,7 +141,20 @@
 			// marker plays.
 			if (owned) await inputSteady.promise
 			microphone?.start()
+			stopAfterSignal(next)
 		}
+	}
+
+	/** Stop a take once the audio clock carried the whole signal by. A timer
+	 * would cut the signal short on a host whose audio clock falls behind. */
+	function stopAfterSignal(take: AudioRecorder): void {
+		clearInterval(signalWatch)
+		signalWatch = setInterval(() => {
+			if (take.state === "recording" && (microphone?.elapsedSeconds() ?? 0) < TAKE_SECONDS) return
+			clearInterval(signalWatch)
+			stopAsked = microphone?.elapsedSeconds() ?? 0
+			void take.stop()
+		}, 20)
 	}
 
 	/** Records the generated input on a context the page owns, in PCM mode.
@@ -145,7 +165,7 @@
 		probeTone = ""
 		probeFailure = ""
 		sharedContext = new AudioContext()
-		const next = reactive(new AudioRecorder({ mode: "pcm", context: sharedContext, autoStopSeconds: TAKE_SECONDS }))
+		const next = reactive(new AudioRecorder({ mode: "pcm", context: sharedContext, autoStopSeconds: TAKE_LIMIT_SECONDS }))
 		recorder = next
 		await next.start()
 		microphone?.start()
@@ -244,7 +264,7 @@
 			uploader = next
 			const take = reactive(new AudioRecorder({
 				mode: "pcm",
-				autoStopSeconds: STREAM_TAKE_SECONDS,
+				autoStopSeconds: TAKE_LIMIT_SECONDS,
 				retain: false,
 				onChunk: onStreamBlock
 			}))
@@ -305,6 +325,7 @@
 		uploadBase = page.url.searchParams.get("upload") ?? ""
 		void resumeUpload()
 		return () => {
+			clearInterval(signalWatch)
 			microphone?.restore()
 			void sharedContext?.close().catch(() => undefined)
 		}
@@ -368,6 +389,7 @@
 	<p data-testid="block-seconds">{recorder?.chunkSeconds ?? 0}</p>
 	<p data-testid="start-elapsed">{startElapsed}</p>
 	<p data-testid="stop-elapsed">{stopElapsed}</p>
+	<p data-testid="stop-asked">{stopAsked}</p>
 	<p data-testid="probe-tone">{probeTone}</p>
 	<p data-testid="probe-failure">{probeFailure}</p>
 	<button data-testid="start-compressed" onclick={() => start("compressed")}>

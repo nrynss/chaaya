@@ -58,19 +58,19 @@ export function computePeaksInWorker(
 	const worker = new Worker(source)
 	const request: PeaksRequest = { channels, buckets }
 	const transfer = channels.map((channel) => channel.buffer as ArrayBuffer)
-	const { promise, resolve, reject } = Promise.withResolvers<Peaks>()
-	worker.onmessage = (event: MessageEvent<Peaks>) => {
-		/* The URL dies here, because revoking it before the fetch finishes
-		 * can cancel the script. The worker stops once the answer is in. */
-		URL.revokeObjectURL(source)
-		worker.terminate()
-		resolve(event.data)
-	}
-	worker.onerror = (event) => {
-		URL.revokeObjectURL(source)
-		worker.terminate()
-		reject(new Error(event.message))
-	}
-	worker.postMessage(request, transfer)
-	return promise
+	return new Promise((resolve, reject) => {
+		worker.onmessage = (event: MessageEvent<Peaks>) => {
+			/* The URL dies here, because revoking it before the fetch finishes
+			 * can cancel the script. The worker stops once the answer is in. */
+			URL.revokeObjectURL(source)
+			worker.terminate()
+			resolve(event.data)
+		}
+		worker.onerror = (event) => {
+			URL.revokeObjectURL(source)
+			worker.terminate()
+			reject(new Error(event.message))
+		}
+		worker.postMessage(request, transfer)
+	})
 }

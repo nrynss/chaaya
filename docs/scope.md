@@ -1,6 +1,6 @@
 # What Chaaya covers
 
-Read this before adopting the kit. Chaaya is a Svelte 5 behaviour kit for media apps. It holds the behaviour that is hard to get right and the same in every app. Each app keeps its own look and its own backend. Chaaya is not a backend SDK, and it does not pretend to cover every transport. The list below is the contract. The rest of the docs assume it.
+Read this before adopting the kit. Chaaya is a framework-neutral behaviour kit for media apps, with Svelte 5, React, and Blood bindings. It holds the behaviour that is hard to get right and the same in every app. Each app keeps its own look and its own backend. Chaaya is not a backend SDK, and it does not pretend to cover every transport. The list below is the contract. The rest of the docs assume it.
 
 ## Streaming
 

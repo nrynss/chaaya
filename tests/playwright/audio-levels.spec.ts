@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test"
 
+/* Browsers that record and upload fine may lack this function, so the library
+ * works without it. */
+test.beforeEach(async ({ page }) => {
+	await page.addInitScript(() => Reflect.deleteProperty(Promise, "withResolvers"))
+})
+
 /** The level meter and the peak computation both need a real browser. This
  * spec drives the harness page, reads each number out of the rendered page,
  * and reports the raw values. The page builds its own source, so the signal

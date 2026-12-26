@@ -21,9 +21,10 @@
 	/** The length of the generated signal in seconds. */
 	const signalSeconds = 1.5
 
-	/** How long the harness records, in seconds. The tail past the signal is
-	 * silence, so a late start never clips a marker. */
-	const recordSeconds = 4
+	/** How far the audio clock runs past the signal before a take may stop, in
+	 * seconds. A recorder hands its audio over behind that clock, and the tail
+	 * covers the lag. */
+	const tailSeconds = 0.5
 
 	/** The containers a take may record into, best first. */
 	const takeTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
@@ -38,6 +39,12 @@
 	let recordedBytes = $state(0)
 	let blockCount = $state(0)
 	let hydrated = $state(false)
+	/** Where the generated signal stands. A quiet pilot tone feeds the take
+	 * until a spec starts the signal, and the take runs until a spec stops it.
+	 * So the audio clock and the spec order the take, and no timer does. */
+	let signal = $state<"waiting" | "playing" | "played">("waiting")
+
+	const acknowledged = $derived(uploader?.acknowledged ?? 0)
 
 	/** The blocks the recorder handed over, so a spec reads the take this page
 	 * produced beside the take the server assembled. */
@@ -45,7 +52,7 @@
 	/** The microphone patch this run installed, so a stop releases it. */
 	let microphone: ReturnType<typeof installGeneratedMicrophone> | null = null
 	let recorder: MediaRecorder | null = null
-	let timer: ReturnType<typeof setTimeout> | null = null
+	let signalWatch: ReturnType<typeof setInterval> | undefined
 	/** The chain that keeps every block's append in arrival order. */
 	let chain: Promise<void> = Promise.resolve()
 
@@ -84,15 +91,13 @@
 
 	/** End the take and complete the upload. */
 	async function stop(): Promise<void> {
-		if (timer !== null) clearTimeout(timer)
-		timer = null
 		const media = recorder
 		recorder = null
 		if (media !== null && media.state !== "inactive") {
-			const { promise, resolve } = Promise.withResolvers<void>()
-			media.onstop = () => resolve()
-			media.stop()
-			await promise
+			await new Promise<void>((resolve) => {
+				media.onstop = () => resolve()
+				media.stop()
+			})
 		}
 		await chain
 		exposeRecorded()
@@ -113,19 +118,21 @@
 		blockCount = 0
 		recordedBytes = 0
 		resumed = false
+		signal = "waiting"
 		phase = "recording"
 		try {
-			microphone = installGeneratedMicrophone({ totalSeconds: signalSeconds })
+			microphone = installGeneratedMicrophone({
+				totalSeconds: signalSeconds,
+				deferStart: true,
+				primeTransport: true
+			})
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
 			const type = pickType()
 			const next = reactive(new ChunkUploader({ url: base, owner, contentType: type, chunkSize }))
 			uploader = next
-			/* The recorder starts before the upload opens. The signal begins
-			 * inside getUserMedia, so a recorder that waits for the open
-			 * misses the first span of the take, and firefox's slower open
-			 * clips the first marker away. The uploader holds the blocks that
-			 * arrive while the open is in flight and streams them once it
-			 * answers. */
+			/* The recorder starts before the upload opens. The uploader holds the
+			 * blocks that arrive while the open is in flight and streams them
+			 * once it answers. */
 			const media = new MediaRecorder(stream, { mimeType: type })
 			recorder = media
 			media.ondataavailable = (event) => {
@@ -145,11 +152,21 @@
 				throw new Error(next.error?.message ?? "the upload did not open")
 			}
 			phase = "uploading"
-			timer = setTimeout(() => void stop(), recordSeconds * 1000)
 		} catch (error) {
 			failure = error instanceof Error ? error.message : String(error)
 			phase = "failed"
 		}
+	}
+
+	/** Play the signal into the running take. */
+	function playSignal(): void {
+		signal = "playing"
+		microphone?.start()
+		signalWatch = setInterval(() => {
+			if ((microphone?.elapsedSeconds() ?? 0) < signalSeconds + tailSeconds) return
+			clearInterval(signalWatch)
+			signal = "played"
+		}, 20)
 	}
 
 	/** Pick up the upload a reloaded page left behind, and complete it. The
@@ -169,6 +186,7 @@
 	onMount(() => {
 		hydrated = true
 		void resume()
+		return () => clearInterval(signalWatch)
 	})
 </script>
 
@@ -190,7 +208,7 @@
 		<dt>Captured</dt>
 		<dd data-testid="captured">{uploader?.capturedBytes ?? 0}</dd>
 		<dt>Acknowledged</dt>
-		<dd data-testid="acknowledged">{uploader?.acknowledged ?? 0}</dd>
+		<dd data-testid="acknowledged">{acknowledged}</dd>
 		<dt>Pending</dt>
 		<dd data-testid="pending">{uploader?.pending ?? 0}</dd>
 		<dt>Retries</dt>
@@ -206,5 +224,16 @@
 	</dl>
 	<button type="button" data-testid="record" disabled={!hydrated || base === ""} onclick={start}>
 		Record and upload
+	</button>
+	<button
+		type="button"
+		data-testid="signal"
+		disabled={signal !== "waiting" || acknowledged === 0}
+		onclick={playSignal}
+	>
+		Play the signal
+	</button>
+	<button type="button" data-testid="stop" disabled={signal !== "played" || phase !== "uploading"} onclick={stop}>
+		Stop
 	</button>
 </main>

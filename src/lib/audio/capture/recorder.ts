@@ -175,7 +175,12 @@ export class AudioRecorder extends Notifier {
 	#onChunk: ((chunk: CaptureChunk) => void) | null = null
 	#retain: boolean
 	#closing = false
+	/** The take that owns the recorder. Every start and reset moves it. Work
+	 * that awaits, and every handler, compares its own against this one, so
+	 * an old take never touches a newer one. */
 	#session = 0
+	/** The stop under way, shared by every caller until the take ends. */
+	#stopping: Promise<void> | null = null
 	#awaitStop: (() => void) | null = null
 	#awaitStart: (() => void) | null = null
 	#flushed: (() => void) | null = null
@@ -246,7 +251,9 @@ export class AudioRecorder extends Notifier {
 		return COMPRESSED_TIMESLICE_MS / 1000
 	}
 
-	/** Opens the microphone and starts a take. Call this from a user gesture. */
+	/** Opens the microphone and starts a take. Call this from a user gesture.
+	 * Resolves once the take runs, fails, or is reset. A start does nothing
+	 * while a take runs or still stops. */
 	async start(): Promise<void> {
 		if (this.state === "requesting" || this.state === "recording") return
 		this.#session += 1
@@ -256,6 +263,17 @@ export class AudioRecorder extends Notifier {
 			this.#clearData()
 			this.#write({ state: nextState(this.state, "start"), error: null })
 		})
+		// A listener may have reset the take already.
+		if (session !== this.#session) return
+		// A grant or a context may never answer. The release of the take ends
+		// the wait, so a reset settles this call either way.
+		const over = new Promise<void>((resolve) => {
+			this.#awaitStart = resolve
+		})
+		await Promise.race([this.#open(session), over])
+	}
+
+	async #open(session: number): Promise<void> {
 		try {
 			const stream = await this.#openMicrophone()
 			if (session !== this.#session) {
@@ -266,13 +284,11 @@ export class AudioRecorder extends Notifier {
 			this.#sampleRate = readSampleRate(stream)
 			// Watch the tracks before startup, so a track lost during the awaits still fails.
 			this.#watchTracks(stream, session)
+			if (!this.#starting(session)) return
 			this.#beginTrackWatch(session)
-			// Read the field, not the getter: the guard at the top narrowed
-			// the getter, and the writes since then go through #write.
-			if (this.#fields.state !== "requesting") return
 			if (this.mode === "pcm") await this.#startPcm(stream, session)
 			else await this.#startCompressed(stream, session)
-			if (session !== this.#session || this.#fields.state !== "requesting") return
+			if (!this.#starting(session)) return
 			// A track can reach ended without firing an event, so recheck after startup.
 			if (this.#tracksEnded()) {
 				this.#trackLost(session)
@@ -283,7 +299,7 @@ export class AudioRecorder extends Notifier {
 				this.#beginCountdown()
 			})
 		} catch (error) {
-			if (session !== this.#session || this.#fields.state !== "requesting") return
+			if (!this.#starting(session)) return
 			this.#batch(() => {
 				this.#release()
 				this.#write({ error, state: nextState(this.state, isDenied(error) ? "denied" : "failed") })
@@ -291,18 +307,29 @@ export class AudioRecorder extends Notifier {
 		}
 	}
 
-	/** Ends the take and resolves once the recording is ready or has failed. */
+	/** True while the take still owns the recorder and has not begun or failed. */
+	#starting(session: number): boolean {
+		return session === this.#session && this.state === "requesting"
+	}
+
+	/** Ends the take and resolves once the recording is ready or has failed. A
+	 * second call returns the same promise. A reset resolves it at once. */
 	stop(): Promise<void> {
 		if (this.state !== "recording") return Promise.resolve()
-		const done = new Promise<void>((resolve) => {
+		if (this.#stopping) return this.#stopping
+		const stopping = new Promise<void>((resolve) => {
 			this.#awaitStop = resolve
 		})
+		// A listener may reset the take as the countdown clears, so read it first.
+		const session = this.#session
+		this.#stopping = stopping
 		this.#closing = true
 		this.#stopCountdown()
-		if (this.mode === "pcm") void this.#stopPcm()
+		if (this.mode === "pcm") void this.#stopPcm(session)
+		// A recorder that already went inactive still owes its last block and
+		// its stop event, so the take ends there and not here.
 		else if (this.#mediaRecorder?.state === "recording") this.#mediaRecorder.stop()
-		else this.#resolveStop()
-		return done
+		return stopping
 	}
 
 	/** Drops any take and returns the recorder to idle with no recording. */
@@ -331,13 +358,11 @@ export class AudioRecorder extends Notifier {
 		const recorder = new MediaRecorder(stream, { mimeType: type })
 		this.#mediaRecorder = recorder
 		const started = new Promise<void>((resolve) => {
-			this.#awaitStart = resolve
+			recorder.onstart = () => resolve()
 		})
-		recorder.onstart = () => {
-			if (session !== this.#session) return
-			this.#resolveStart()
-		}
 		recorder.ondataavailable = (event) => {
+			// The last block of a reset take arrives after the reset.
+			if (session !== this.#session) return
 			if (event.data.size > 0) {
 				this.#parts.push(event.data)
 				this.#write({ chunkCount: this.#parts.length })
@@ -373,6 +398,10 @@ export class AudioRecorder extends Notifier {
 		const supplied = this.#suppliedContext
 		const context = supplied ?? this.#openContext()
 		this.#write({ renderRate: context.sampleRate })
+		// The context runs before the worklet module loads. WebKit on Linux
+		// can hang the whole page when a context starts while its first
+		// module is loading, and a context made in a gesture starts by itself.
+		await context.resume()
 		const module = URL.createObjectURL(
 			new Blob([CAPTURE_PROCESSOR_SOURCE], { type: "text/javascript" })
 		)
@@ -381,12 +410,15 @@ export class AudioRecorder extends Notifier {
 		} finally {
 			URL.revokeObjectURL(module)
 		}
+		// A take that ended during the waits above wires nothing. Its nodes
+		// would replace those of a newer take, and nothing would release them.
+		if (!this.#starting(session)) return
 		const source = context.createMediaStreamSource(stream)
 		const worklet = new AudioWorkletNode(context, CAPTURE_PROCESSOR_NAME, {
 			processorOptions: { chunkFrames: this.#chunkFrames },
 		})
 		worklet.port.onmessage = (event) => {
-			if (session === this.#session) this.#onWorkletMessage(event.data)
+			if (session === this.#session) this.#onWorkletMessage(event.data, session)
 		}
 		const mute = context.createGain()
 		mute.gain.value = 0
@@ -395,6 +427,7 @@ export class AudioRecorder extends Notifier {
 		mute.connect(context.destination)
 		this.#worklet = worklet
 		this.#links = [source, mute]
+		// The context may have been suspended while the module loaded.
 		await context.resume()
 	}
 
@@ -406,7 +439,8 @@ export class AudioRecorder extends Notifier {
 		this.#context = context
 		return context
 	}
-	#onWorkletMessage(data: unknown): void {
+
+	#onWorkletMessage(data: unknown, session: number): void {
 		if (!isWorkletChunk(data)) return
 		if (data.samples.length > 0) {
 			const chunk: CaptureChunk = {
@@ -421,38 +455,33 @@ export class AudioRecorder extends Notifier {
 			try {
 				this.#onChunk?.(chunk)
 			} finally {
-				if (this.#retain) {
-					this.#blocks.push(chunk)
-					this.#view = null
+				// The listener may have reset the take this block belongs to.
+				if (session === this.#session) {
+					if (this.#retain) {
+						this.#blocks.push(chunk)
+						this.#view = null
+					}
+					this.#write({ chunkCount: this.chunkCount + 1 })
 				}
-				this.#write({ chunkCount: this.chunkCount + 1 })
 			}
 		}
-		if (data.final) {
-			const resolve = this.#flushed
-			this.#flushed = null
-			resolve?.()
-		}
+		if (data.final && session === this.#session) this.#endFlush()
 	}
 
-	async #stopPcm(): Promise<void> {
+	async #stopPcm(session: number): Promise<void> {
 		const worklet = this.#worklet
-		if (!worklet) {
-			this.#release()
-			this.#resolveStop()
-			return
+		if (worklet) {
+			await new Promise<void>((resolve) => {
+				const guard = setTimeout(() => this.#endFlush(), FLUSH_TIMEOUT_MS)
+				this.#flushed = () => {
+					clearTimeout(guard)
+					resolve()
+				}
+				worklet.port.postMessage("stop")
+			})
 		}
-		await new Promise<void>((resolve) => {
-			const guard = setTimeout(() => {
-				this.#flushed = null
-				resolve()
-			}, FLUSH_TIMEOUT_MS)
-			this.#flushed = () => {
-				clearTimeout(guard)
-				resolve()
-			}
-			worklet.port.postMessage("stop")
-		})
+		// A reset ended this take during the flush, and a newer one may run.
+		if (session !== this.#session) return
 		this.#release()
 		// A streaming take dropped every block after its listener returned,
 		// so there is nothing left to encode and the result stays null. The
@@ -558,6 +587,15 @@ export class AudioRecorder extends Notifier {
 	#resolveStop(): void {
 		const resolve = this.#awaitStop
 		this.#awaitStop = null
+		this.#stopping = null
+		resolve?.()
+	}
+
+	/** End the wait for the last block, because it came, ran late, or no
+	 * longer matters. */
+	#endFlush(): void {
+		const resolve = this.#flushed
+		this.#flushed = null
 		resolve?.()
 	}
 
@@ -570,6 +608,7 @@ export class AudioRecorder extends Notifier {
 
 	#release(): void {
 		this.#resolveStart()
+		this.#endFlush()
 		this.#stopCountdown()
 		if (this.#trackWatch !== null) clearInterval(this.#trackWatch)
 		this.#trackWatch = null

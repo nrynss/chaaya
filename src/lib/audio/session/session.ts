@@ -125,6 +125,8 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 	let error: unknown = null
 	let result: CaptureResult | null = null
 	let generation = 0
+	/** The generation of the latest start, which owns the capture port. */
+	let opened = 0
 	let arming = false
 	let uploadAbort: AbortController | null = null
 	const listeners = new Set<(phase: RecordingPhase) => void>()
@@ -154,6 +156,13 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 		return op !== generation
 	}
 
+	/** Drop what a cancelled command left behind. A port may open its device
+	 * after the cancel, so it takes one more reset. A later start owns the
+	 * port, so a stale command leaves that take alone. */
+	function dropStale(op: number): void {
+		if (opened <= op) capture.reset()
+	}
+
 	async function start(): Promise<void> {
 		if (arming) {
 			throw refused("busy", phase, "A start is already opening the microphone.")
@@ -163,12 +172,10 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 		}
 		arming = true
 		const op = ++generation
+		opened = op
 		try {
 			await capture.start()
-			if (stale(op)) {
-				capture.reset()
-				throw new RecordingCancelled()
-			}
+			if (stale(op)) throw new RecordingCancelled()
 			if (!capture.running()) {
 				const cause = capture.captureError() ?? new Error("The take did not start.")
 				error = cause
@@ -179,7 +186,7 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 			settle(nextRecordingPhase(phase, "start"))
 		} catch (cause) {
 			if (stale(op) || cause instanceof RecordingCancelled) {
-				if (stale(op)) capture.reset()
+				if (stale(op)) dropStale(op)
 				throw cause instanceof RecordingCancelled ? cause : new RecordingCancelled()
 			}
 			if (storedPhase() === "failed") throw cause
@@ -187,7 +194,8 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 			settle(nextRecordingPhase(phase, "fail"))
 			throw cause
 		} finally {
-			arming = false
+			// A cancel cleared this already, and a newer start may have set it.
+			if (!stale(op)) arming = false
 		}
 	}
 
@@ -238,7 +246,7 @@ export function createRecordingSession(options: RecordingSessionOptions): Record
 		try {
 			await capture.stop()
 			if (stale(op)) {
-				capture.reset()
+				dropStale(op)
 				throw new RecordingCancelled()
 			}
 			const take = capture.take()
