@@ -15,6 +15,7 @@ class FakeElement extends EventTarget {
 	currentTime = 0
 	duration = Number.NaN
 	paused = true
+	ended = false
 	muted = false
 	networkState = 1
 	readonly buffered = { length: 0 }
@@ -39,6 +40,7 @@ class FakeElement extends EventTarget {
 		this.#cut("AbortError")
 		this.error = null
 		this.paused = true
+		this.ended = false
 		this.currentTime = 0
 		this.playbackRate = this.defaultPlaybackRate
 	}
@@ -387,7 +389,62 @@ describe("a play during a recovery", () => {
 	})
 })
 
+describe("a source under recovery", () => {
+	it("starts no second recovery for a second error", async () => {
+		const { player, element, answers, breakSource } = await build()
+		await breakSource()
+		element.fail(3)
+		element.deliver()
+		await settle()
+		expect([answers.length, player.recoveries, player.error]).toEqual([1, 1, null])
+	})
+
+	it("returns a later recovery to where playback was", async () => {
+		const { player, element, answers, breakSource } = await build()
+		await breakSource()
+		player.seek(5)
+		answers[0].resolve(OTHER)
+		await settle()
+		element.fire("loadedmetadata")
+		element.currentTime = 40
+		element.fire("timeupdate")
+		element.fail(2)
+		element.deliver()
+		await settle()
+		answers[1].resolve(FRESH)
+		await settle()
+		element.fire("loadedmetadata")
+		expect([element.src, element.currentTime]).toEqual([FRESH, 40])
+	})
+
+	it("brings a clip that had ended back at its beginning", async () => {
+		const { player, element, answers } = await build()
+		player.load(FIRST)
+		element.currentTime = 60
+		element.ended = true
+		element.fail(2)
+		element.deliver()
+		await settle()
+		answers[0].resolve(FRESH)
+		await settle()
+		expect([element.src, player.currentTime]).toEqual([FRESH, 0])
+	})
+})
+
 describe("a source that failed for good", () => {
+	it("is not one whose audio sink was lost", async () => {
+		const { player, element } = await build()
+		player.load(FIRST)
+		await player.play()
+		element.deliver()
+		element.error = { code: 3, message: "OnMediaSinkAudioError" }
+		element.fire("error")
+		expect(player.error?.failure).toBe("output")
+		// The browser clears the error once a sink is back.
+		element.error = null
+		expect(await player.play()).toBe(true)
+	})
+
 	it("settles a play that waited on it", async () => {
 		const { player, element } = await build()
 		player.resolveSource = null
@@ -463,6 +520,79 @@ describe("a play cut short", () => {
 	})
 })
 
+/** A player whose first gesture holds its silent clip. */
+function locked() {
+	const element = new FakeElement()
+	element.hold = true
+	const player = new AudioPlayer({ element: element as unknown as HTMLMediaElement })
+	const open = async (): Promise<void> => {
+		element.hold = false
+		element.start()
+		await settle()
+		element.deliver()
+	}
+	return { element, player, open }
+}
+
+for (const gesture of ["first", "later"] as const) {
+	describe(`commands around a play on the ${gesture} gesture`, () => {
+		/** Issue the commands in one handler, then let everything settle. */
+		async function issue(commands: (player: AudioPlayer) => Promise<boolean>[]) {
+			const { player, element, open } = locked()
+			if (gesture === "later") {
+				const unlocked = player.unlock()
+				await open()
+				await unlocked
+			}
+			const plays = commands(player).map(watch)
+			await open()
+			await settle()
+			return { answers: plays.map((play) => play.answer), player, element }
+		}
+
+		it("lets the newer of two plays win", async () => {
+			const { answers, player, element } = await issue((player) => [player.play(FIRST), player.play(OTHER)])
+			expect(answers).toEqual([false, true])
+			expect([player.source, element.src, element.paused]).toEqual([OTHER, OTHER, false])
+		})
+
+		it("answers true to both plays of one address", async () => {
+			const { answers, element } = await issue((player) => [player.play(FIRST), player.play(FIRST)])
+			expect([answers, element.src]).toEqual([[true, true], FIRST])
+		})
+
+		it("keeps a seek made right after a play with an address", async () => {
+			const { answers, player } = await issue((player) => {
+				const play = player.play(FIRST)
+				player.seek(30)
+				return [play]
+			})
+			expect([answers, player.currentTime]).toEqual([[true], 30])
+		})
+
+		it("plays the address of a play that a pause cut short", async () => {
+			const { answers, element } = await issue((player) => {
+				player.load(OTHER)
+				const first = player.play(FIRST)
+				player.pause()
+				return [first, player.play()]
+			})
+			expect([answers, element.src]).toEqual([[false, true], FIRST])
+		})
+
+		it("yields to a listener that loads another source under the play", async () => {
+			const { answers, player, element } = await issue((player) => {
+				player.subscribe(() => {
+					if (player.source === FIRST) player.load(OTHER)
+				})
+				return [player.play(FIRST)]
+			})
+			expect([answers, player.source, element.src]).toEqual([[false], OTHER, OTHER])
+			expect(element.paused).toBe(true)
+		})
+	})
+}
+
 describe("commands while a play unlocks", () => {
 	it("lets a pause right after a play win on an unlocked element", async () => {
 		const { player, element } = await build()
@@ -472,20 +602,6 @@ describe("commands while a play unlocks", () => {
 		await settle()
 		expect([play.answer, element.played, player.lastPlayError]).toEqual([false, [], null])
 	})
-
-	/** A player whose first gesture holds its silent clip. */
-	function locked() {
-		const element = new FakeElement()
-		element.hold = true
-		const player = new AudioPlayer({ element: element as unknown as HTMLMediaElement })
-		const open = async (): Promise<void> => {
-			element.hold = false
-			element.start()
-			await settle()
-			element.deliver()
-		}
-		return { element, player, open }
-	}
 
 	it("spends the first gesture even when a pause follows the play", async () => {
 		const { element, player, open } = locked()
@@ -587,6 +703,68 @@ describe("commands while a play unlocks", () => {
 		answer.resolve(FRESH)
 		await settle()
 		expect([play.answer, element.src, player.recoveries]).toEqual([true, FRESH, 1])
+	})
+
+	it("names the fresh source after a play with the address under recovery", async () => {
+		const { element, player, open } = locked()
+		const answer = Promise.withResolvers<string>()
+		player.resolveSource = () => answer.promise
+		player.load(FIRST)
+		element.fail(2)
+		element.deliver()
+		await settle()
+		const play = watch(player.play(FIRST))
+		answer.resolve(FRESH)
+		await settle()
+		await open()
+		expect([play.answer, player.source, element.src]).toEqual([true, FRESH, FRESH])
+	})
+
+	it("keeps the silent clip private until the recovery replaces it", async () => {
+		const { element, player, open } = locked()
+		const answer = Promise.withResolvers<string>()
+		player.resolveSource = () => answer.promise
+		player.load(FIRST)
+		element.fail(2)
+		element.deliver()
+		await settle()
+		const play = watch(player.play())
+		await open()
+		player.seek(30)
+		expect([element.currentTime, player.currentTime]).toEqual([0, 30])
+		const heard = vi.fn()
+		player.subscribe(heard)
+		element.duration = 0.001
+		for (const type of ["timeupdate", "seeked", "durationchange", "loadedmetadata", "progress", "ended"]) {
+			element.fire(type)
+		}
+		expect(heard).not.toHaveBeenCalled()
+		answer.resolve(FRESH)
+		await settle()
+		expect([play.answer, element.src, element.currentTime]).toEqual([true, FRESH, 30])
+	})
+
+	it("says nothing about the clip when no source is loaded", async () => {
+		const { element, player, open } = locked()
+		void player.unlock()
+		await open()
+		const heard = vi.fn()
+		player.subscribe(heard)
+		element.currentTime = 0.001
+		element.fire("timeupdate")
+		player.seek(5)
+		expect([heard.mock.calls.length, element.currentTime]).toEqual([0, 0.001])
+	})
+
+	it("starts a clip that already ended from its beginning", async () => {
+		const { element, player, open } = locked()
+		player.load(FIRST)
+		element.currentTime = 60
+		element.fire("timeupdate")
+		element.ended = true
+		const play = watch(player.play())
+		await open()
+		expect([play.answer, element.src, element.currentTime, player.currentTime]).toEqual([true, FIRST, 0, 0])
 	})
 
 	it("leaves an element the caller unmuted during the silent clip unmuted", async () => {

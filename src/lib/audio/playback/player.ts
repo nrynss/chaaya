@@ -156,8 +156,8 @@ export class AudioPlayer extends Notifier {
 	/** The position to put back once a replaced source has its metadata, or
 	 * null. A seek made meanwhile moves it. */
 	#position: number | null = null
-	/** The plays that wait for a recovery to end. */
-	#waiting: PromiseWithResolvers<void> | null = null
+	/** Settles each play that waits for a recovery to end. */
+	#waiting: (() => void)[] = []
 	/** True until the event of a pause the player made arrives, so a recovery
 	 * can tell it from one the caller made on the element itself. */
 	#pausing = false
@@ -261,41 +261,46 @@ export class AudioPlayer extends Notifier {
 
 	/** Seek to a position in seconds. */
 	seek(seconds: number): void {
-		const element = this.#element
-		if (!element) return
+		if (!this.#element || this.source === null) return
 		// An element throws on this too, and a held position must never do so later.
 		if (!Number.isFinite(seconds)) throw new TypeError("A seek needs a finite number.")
-		if (this.#unlocking || this.#position !== null) this.#position = seconds
-		if (!this.#unlocking) element.currentTime = seconds
-		this.#write({ currentTime: this.#unlocking ? seconds : element.currentTime })
+		const media = this.#media
+		if (!media || this.#position !== null) this.#position = seconds
+		if (media) media.currentTime = seconds
+		this.#write({ currentTime: media ? media.currentTime : seconds })
 	}
 
 	/** Pause the element. */
 	pause(): void {
 		this.#withdraw()
-		const element = this.#element
-		if (!element || this.#unlocking) return
-		if (this.#recovery && !element.paused) this.#pausing = true
-		element.pause()
+		const media = this.#media
+		if (!media) return
+		if (this.#recovery && !media.paused) this.#pausing = true
+		media.pause()
 	}
 
-	/** Unlock the element for this session, then play a source. A refused
-	 * unlock or play returns false and never throws. A refusal sets
+	/** Unlock the element for this session, then play a source. A new
+	 * address loads at once, so a seek or a pause that follows acts on it. A
+	 * refused unlock or play returns false and never throws. A refusal sets
 	 * lastPlayError with the browser name and message, and a success
 	 * clears it. A play made during a source recovery answers once the
-	 * recovery ends. A pause or another load made meanwhile wins, and the
-	 * play returns false with no refusal. */
+	 * recovery ends. A pause, another load, or a play of another address
+	 * made meanwhile wins, and the play returns false with no refusal. */
 	async play(source?: string): Promise<boolean> {
 		if (!(source ?? this.source)) {
 			this.#write({ lastPlayError: { name: "NoSourceError", message: "No source to play." } })
 			return false
 		}
-		const intent = this.#intent
-		// Compare now. A recovery may swap the source during the unlock.
-		const wanted = source !== this.source ? source : undefined
-		if (!(await this.unlock())) return false
-		if (intent !== this.#intent) return false
-		if (wanted !== undefined && wanted !== this.source) this.load(wanted)
+		// The load does not wait for the unlock, so commands take effect in the
+		// order they came. The unlock starts first, so the source loads once.
+		const unlocked = this.unlock()
+		let intent = this.#intent
+		if (source !== undefined && source !== this.source) {
+			this.load(source)
+			// Count this load alone, so one that a listener made meanwhile wins.
+			intent += 1
+		}
+		if (!(await unlocked) || intent !== this.#intent) return false
 		return this.#start(this.#ensureElement())
 	}
 
@@ -309,8 +314,7 @@ export class AudioPlayer extends Notifier {
 			else if (this.#recovery && this.#recoverable()) {
 				// This play carries on by itself, so the recovery need not.
 				this.#recovery.resume = false
-				this.#waiting ??= Promise.withResolvers<void>()
-				await this.#waiting.promise
+				await new Promise<void>((resolve) => this.#waiting.push(resolve))
 			} else {
 				const refusal = this.#deadSource()
 				if (refusal) {
@@ -363,8 +367,7 @@ export class AudioPlayer extends Notifier {
 
 	/** Let the plays that wait on a recovery look again. */
 	#wake(): void {
-		this.#waiting?.resolve()
-		this.#waiting = null
+		for (const resolve of this.#waiting.splice(0)) resolve()
 	}
 
 	/** Give the element a source and put back the held position and speed. A
@@ -377,13 +380,16 @@ export class AudioPlayer extends Notifier {
 	}
 
 	/** Swap the element's source. An element falls back to its default speed
-	 * on every new source, so read the speed first and set it again. */
+	 * on every new source, so read the speed first and set it again. A seek
+	 * made before the old source had metadata would carry over to the new one,
+	 * so clear it. */
 	#replace(element: HTMLMediaElement, source: string): void {
 		const rate = element.playbackRate
 		this.#fault = null
 		this.#pausing = false
 		element.src = source
 		element.load()
+		element.currentTime = 0
 		element.playbackRate = rate
 	}
 
@@ -445,14 +451,13 @@ export class AudioPlayer extends Notifier {
 	 * refusal sets lastPlayError, and a success clears it. */
 	async #prime(element: HTMLMediaElement): Promise<boolean> {
 		// A source at its start keeps none, so an address may name its own start.
-		if (this.source !== null && element.currentTime > 0) this.#position ??= element.currentTime
+		if (this.source !== null) this.#position ??= this.#place(element) || null
 		const mutedBefore = element.muted
 		element.muted = true
 		this.#replace(element, silentClip)
 		let refusal: unknown = null
 		try {
 			await element.play()
-			this.#pausing = true
 			element.pause()
 			element.currentTime = 0
 			this.#unlocked = true
@@ -466,17 +471,28 @@ export class AudioPlayer extends Notifier {
 		if (this.source !== null && !this.#recovery) {
 			this.#resolutions = 0
 			this.#point(element, this.source)
-			this.#write({ playing: false, error: null })
+			this.#write({
+				playing: false,
+				error: null,
+				currentTime: this.#position ?? element.currentTime
+			})
 		}
 		if (unlocked) this.#write({ lastPlayError: null })
 		else this.#refuse(refusal)
 		return unlocked
 	}
 
-	/** The element, or null while a prime holds the silent clip in it. The
-	 * clip's own events say nothing about the caller's source. */
+	/** The element, or null while it holds the silent clip. The clip stays
+	 * until a source replaces it, which a recovery may delay past the prime.
+	 * Its events and its position say nothing about the caller's source. */
 	get #media(): HTMLMediaElement | null {
-		return this.#unlocking ? null : this.#element
+		return this.#element?.src === silentClip ? null : this.#element
+	}
+
+	/** Where the element would play on from. A clip that played to its end
+	 * plays from its start again. */
+	#place(element: HTMLMediaElement): number {
+		return element.ended ? 0 : element.currentTime
 	}
 
 	#readClock = (): void => {
@@ -569,7 +585,7 @@ export class AudioPlayer extends Notifier {
 		}
 		const recovery: Recovery = { resume: this.#state.playing }
 		this.#recovery = recovery
-		this.#position ??= element.currentTime
+		this.#position ??= this.#place(element)
 		this.#write({ playing: false })
 		void this.#handle(media, source, recovery)
 	}
