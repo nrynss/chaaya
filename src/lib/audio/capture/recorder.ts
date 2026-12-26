@@ -373,6 +373,10 @@ export class AudioRecorder extends Notifier {
 		const supplied = this.#suppliedContext
 		const context = supplied ?? this.#openContext()
 		this.#write({ renderRate: context.sampleRate })
+		// The context runs before the worklet module loads. WebKit on Linux
+		// can hang the whole page when a context starts while its first
+		// module is loading, and a context made in a gesture starts by itself.
+		await context.resume()
 		const module = URL.createObjectURL(
 			new Blob([CAPTURE_PROCESSOR_SOURCE], { type: "text/javascript" })
 		)
@@ -395,6 +399,7 @@ export class AudioRecorder extends Notifier {
 		mute.connect(context.destination)
 		this.#worklet = worklet
 		this.#links = [source, mute]
+		// The context may have been suspended while the module loaded.
 		await context.resume()
 	}
 

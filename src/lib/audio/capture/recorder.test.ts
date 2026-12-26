@@ -143,6 +143,25 @@ test("a supplied context records and stays open through stop", async () => {
 	expect(count.calls).toBe(0)
 })
 
+test("the context runs before the worklet module loads", async () => {
+	const steps: string[] = []
+	installGrant({ stream: fakeStream(48000) })
+	const context = fakeContext(48000, { calls: 0 })
+	context.resume = async () => {
+		steps.push("resume")
+		await Promise.resolve()
+		steps.push("running")
+	}
+	context.audioWorklet.addModule = async () => {
+		steps.push("load")
+	}
+	const recorder = new AudioRecorder({ mode: "pcm", context, autoStopSeconds: 0 })
+	await recorder.start()
+	expect(recorder.state).toBe("recording")
+	expect(steps.slice(0, 3)).toEqual(["resume", "running", "load"])
+	await recorder.stop()
+})
+
 test("a supplied context stays open through reset", async () => {
 	const count: CloseCount = { calls: 0 }
 	installGrant({ stream: fakeStream(48000) })

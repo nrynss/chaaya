@@ -3,6 +3,15 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
+## Unreleased
+
+### Fixed
+
+- A PCM take on `AudioRecorder` runs its audio context before it loads the
+  capture worklet. On WebKit for Linux, a context that started while the
+  module loaded could hang the whole page, so the take stayed in
+  `requesting` for good.
+
 ## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
 
 0.8.0 adds a binding for apps written in Blood. The release is additive.
