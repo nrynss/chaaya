@@ -11,6 +11,9 @@ Work merged since the last tag sits under Unreleased.
   capture worklet. On WebKit for Linux, a context that started while the
   module loaded could hang the whole page, so the take stayed in
   `requesting` for good.
+- A PCM take that ends while it starts, through `reset()` or a lost track,
+  no longer wires audio nodes. Those nodes stayed connected on a supplied
+  context, and they could replace the nodes of a newer take.
 
 ## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
 

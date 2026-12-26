@@ -385,6 +385,9 @@ export class AudioRecorder extends Notifier {
 		} finally {
 			URL.revokeObjectURL(module)
 		}
+		// A take that ended during the waits above wires nothing. Its nodes
+		// would replace those of a newer take, and nothing would release them.
+		if (session !== this.#session || this.#fields.state !== "requesting") return
 		const source = context.createMediaStreamSource(stream)
 		const worklet = new AudioWorkletNode(context, CAPTURE_PROCESSOR_NAME, {
 			processorOptions: { chunkFrames: this.#chunkFrames },

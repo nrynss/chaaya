@@ -174,6 +174,26 @@ test("a supplied context stays open through reset", async () => {
 	expect(count.calls).toBe(0)
 })
 
+test("a take reset while its module loads wires no nodes", async () => {
+	installGrant({ stream: fakeStream(48000) })
+	const context = fakeContext(48000, { calls: 0 })
+	const loading = Promise.withResolvers<void>()
+	const asked = Promise.withResolvers<void>()
+	context.audioWorklet.addModule = () => {
+		asked.resolve()
+		return loading.promise
+	}
+	const sources = vi.spyOn(context, "createMediaStreamSource")
+	const recorder = new AudioRecorder({ mode: "pcm", context, autoStopSeconds: 0 })
+	const starting = recorder.start()
+	await asked.promise
+	recorder.reset()
+	loading.resolve()
+	await starting
+	expect(recorder.state).toBe("idle")
+	expect(sources).not.toHaveBeenCalled()
+})
+
 test("a supplied context stays open when the grant fails", async () => {
 	const count: CloseCount = { calls: 0 }
 	installGrant({ failure: new Error("The device is gone.") })
