@@ -1,6 +1,6 @@
 {
   "name": "@nrynss/chaaya",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "A framework-neutral kit of behaviour, not looks, with Svelte 5, React, and Blood bindings. Each app keeps its own visual identity.",
   "license": "Apache-2.0",
   "repository": {

@@ -3,7 +3,12 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
-## Unreleased
+## 0.8.1 - 2026-12-26 (tag `v0.8.1`)
+
+0.8.1 fixes PCM capture startup and source recovery, and corrects the npm
+metadata. No declaration changes shape. The only difference from
+`api/0.8.0/` is the comment on the package root. `api/0.8.1/` is the frozen
+record for this release.
 
 ### Fixed
 
