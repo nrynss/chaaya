@@ -58,7 +58,7 @@ The phase stays `idle` while `start` waits on the microphone. Another `start` in
 
 `AudioRecorder.start` resolves on a refused grant instead of throwing, with `state` `denied` and `error` set. The session treats "resolved but not `recording`" as `failed` and keeps that error.
 
-`start` must settle after `reset`. The session cannot cancel `getUserMedia` itself. `AudioRecorder.reset` does settle the in-flight start. A late grant is reset again so the device does not stay open.
+`start` must settle after `reset`. The session cannot cancel `getUserMedia` itself. `AudioRecorder.reset` does settle the in-flight start. A late grant is reset again so the device does not stay open, unless a newer `start` already owns the port.
 
 A stop that produces no `CaptureResult` (a PCM take with `retain: false` is the usual case) fails with `empty_take` and does not call upload. Stream those blocks with `onChunk` if there is no file to send. A failed upload keeps `session.result` so the caller can retry after `reset` without recording again only if they still hold the blob. `reset` clears it.
 
