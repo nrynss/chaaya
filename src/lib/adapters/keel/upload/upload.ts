@@ -44,9 +44,7 @@ interface UploaderFields {
 const idlePollMs = 20
 
 function wait(ms: number): Promise<void> {
-	const { promise, resolve } = Promise.withResolvers<void>()
-	setTimeout(resolve, ms)
-	return promise
+	return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**

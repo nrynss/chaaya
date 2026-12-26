@@ -321,3 +321,39 @@ test.describe("a command during the unlock", () => {
 		expect(out).toEqual({ answer: true, from: 3 })
 	})
 })
+
+test.describe("a browser without Promise.withResolvers", () => {
+	test.beforeEach(async ({ page }) => {
+		await page.addInitScript(() => Reflect.deleteProperty(Promise, "withResolvers"))
+	})
+
+	for (const mode of ["pcm", "compressed"] as const) {
+		test(`a ${mode} take stops with its recording`, async ({ page, browserName }) => {
+			test.skip(browserName === "webkit" && mode === "compressed", NO_ENCODER)
+			const out = await inClick(
+				page,
+				async ({ AudioRecorder, microphone, render }, mode) => {
+					const context = microphone()
+					const take = new AudioRecorder({ mode: mode as "pcm" | "compressed", context, autoStopSeconds: 0 })
+					await take.start()
+					await render(context, 0.3)
+					await take.stop()
+					return { missing: !("withResolvers" in Promise), state: take.state, held: take.result !== null }
+				},
+				mode
+			)
+			expect(out).toEqual({ missing: true, state: "stopped", held: true })
+		})
+	}
+
+	test("a play waits for a recovery", async ({ page }) => {
+		const out = await inClick(page, async ({ AudioPlayer, media }) => {
+			const player = new AudioPlayer({
+				element: document.createElement("audio"),
+				resolveSource: () => media("good")
+			})
+			return { missing: !("withResolvers" in Promise), answer: await player.play(media("expired")) }
+		})
+		expect(out).toEqual({ missing: true, answer: true })
+	})
+})

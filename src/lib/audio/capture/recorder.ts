@@ -180,7 +180,8 @@ export class AudioRecorder extends Notifier {
 	 * an old take never touches a newer one. */
 	#session = 0
 	/** The stop under way, shared by every caller until the take ends. */
-	#stopping: PromiseWithResolvers<void> | null = null
+	#stopping: Promise<void> | null = null
+	#awaitStop: (() => void) | null = null
 	#awaitStart: (() => void) | null = null
 	#flushed: (() => void) | null = null
 	#trackWatch: ReturnType<typeof setInterval> | null = null
@@ -315,8 +316,10 @@ export class AudioRecorder extends Notifier {
 	 * second call returns the same promise. A reset resolves it at once. */
 	stop(): Promise<void> {
 		if (this.state !== "recording") return Promise.resolve()
-		if (this.#stopping) return this.#stopping.promise
-		const stopping = Promise.withResolvers<void>()
+		if (this.#stopping) return this.#stopping
+		const stopping = new Promise<void>((resolve) => {
+			this.#awaitStop = resolve
+		})
 		// A listener may reset the take as the countdown clears, so read it first.
 		const session = this.#session
 		this.#stopping = stopping
@@ -326,7 +329,7 @@ export class AudioRecorder extends Notifier {
 		// A recorder that already went inactive still owes its last block and
 		// its stop event, so the take ends there and not here.
 		else if (this.#mediaRecorder?.state === "recording") this.#mediaRecorder.stop()
-		return stopping.promise
+		return stopping
 	}
 
 	/** Drops any take and returns the recorder to idle with no recording. */
@@ -582,9 +585,10 @@ export class AudioRecorder extends Notifier {
 	}
 
 	#resolveStop(): void {
-		const stopping = this.#stopping
+		const resolve = this.#awaitStop
+		this.#awaitStop = null
 		this.#stopping = null
-		stopping?.resolve()
+		resolve?.()
 	}
 
 	/** End the wait for the last block, because it came, ran late, or no

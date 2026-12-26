@@ -42,9 +42,7 @@
 
 	/** Let the page rest so the audio graph fills its analyser buffer. */
 	function wait(ms: number): Promise<void> {
-		const { promise, resolve } = Promise.withResolvers<void>()
-		setTimeout(resolve, ms)
-		return promise
+		return new Promise((resolve) => setTimeout(resolve, ms))
 	}
 
 	/** The shared generated signal as a looped source. The meter reads it in
@@ -85,9 +83,7 @@
 			frame = requestAnimationFrame(tick)
 		})
 		return async () => {
-			const { promise, resolve } = Promise.withResolvers<void>()
-			requestAnimationFrame(() => resolve())
-			await promise
+			await new Promise((resolve) => requestAnimationFrame(resolve))
 			cancelAnimationFrame(frame)
 			return worst
 		}
