@@ -7,6 +7,7 @@ class FakeElement extends EventTarget {
 	currentTime = 0
 	duration = Number.NaN
 	playbackRate = 1
+	defaultPlaybackRate = 1
 	paused = true
 	muted = false
 	src = ""

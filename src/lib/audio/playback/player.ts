@@ -58,6 +58,10 @@ function toRefusal(error: unknown): PlayRefusal {
 	return { name: "UnknownError", message: String(error) }
 }
 
+/** The name a browser gives a play that a pause or another load cut short.
+ * Nobody refused that play, so it never counts as a refusal. */
+const INTERRUPTED = "AbortError"
+
 /** The element a player drives when the caller owns it. A video element in
  * the caller's markup is the common case. Without one the player creates its
  * own audio element. */
@@ -91,13 +95,11 @@ interface PlayerState {
 	rate: number
 }
 
-/** What a source recovery restores once the fresh source loads. A seek, a
- * pause, or a play made meanwhile updates it, so the recovery ends where the
- * caller last asked and not where the failure struck. */
-interface Interruption {
-	/** The position a seek asked for since the failure, or null. */
-	seek: number | null
-	/** Whether the fresh source plays on. */
+/** One failure under repair, from the error until the element holds a fresh
+ * source or the failure publishes. The player holds at most one. Work that
+ * awaits compares its own against the held one, so a stale run stops there. */
+interface Recovery {
+	/** Whether the fresh source plays on. A pause clears it. */
 	resume: boolean
 }
 
@@ -140,10 +142,25 @@ export class AudioPlayer extends Notifier {
 	#element: HTMLMediaElement | null = null
 	#supplied: HTMLMediaElement | null
 	#unlocked = false
+	/** The prime under way. The element holds the silent clip meanwhile, so
+	 * nothing else may point, pause, or read it until this clears. */
 	#unlocking: Promise<boolean> | null = null
-	#loaded: string | null = null
+	/** Moves on every load and pause. A play that awaits compares it, so the
+	 * latest command wins over one that still waits. */
+	#intent = 0
+	#recovery: Recovery | null = null
 	#resolutions = 0
-	#interruption: Interruption | null = null
+	/** The error already handled. A refused play may report it before the
+	 * element's own event does. */
+	#fault: MediaError | null = null
+	/** The position to put back once a replaced source has its metadata, or
+	 * null. A seek made meanwhile moves it. */
+	#position: number | null = null
+	/** The plays that wait for a recovery to end. */
+	#waiting: PromiseWithResolvers<void> | null = null
+	/** True until the event of a pause the player made arrives, so a recovery
+	 * can tell it from one the caller made on the element itself. */
+	#pausing = false
 
 	/** Build a player. Pass an element the caller owns to drive it, or
 	 * nothing to let the player create its own audio element. */
@@ -181,7 +198,8 @@ export class AudioPlayer extends Notifier {
 	}
 
 	/** The refusal of the last play or unlock, or null. A successful play
-	 * clears it, so it always names the latest refusal. */
+	 * clears it, so it always names the latest refusal. A play that a pause
+	 * or another load cut short is not a refusal. */
 	get lastPlayError(): PlayRefusal | null {
 		return this.#state.lastPlayError
 	}
@@ -201,8 +219,8 @@ export class AudioPlayer extends Notifier {
 		return this.#state.rate
 	}
 	set rate(value: number) {
-		this.#write({ rate: value })
 		if (this.#element) this.#element.playbackRate = value
+		this.#write({ rate: value })
 	}
 
 	/** Apply one change to the published state and notify once when a value
@@ -224,69 +242,158 @@ export class AudioPlayer extends Notifier {
 	 * element stays unlocked, so a later play needs no new gesture. */
 	load(source: string): void {
 		const element = this.#ensureElement()
-		this.#loaded = source
+		this.#withdraw()
+		this.#recovery = null
+		this.#position = null
 		this.#resolutions = 0
-		this.#interruption = null
-		this.#write({ source, playing: false, currentTime: 0, duration: 0, buffered: [], error: null })
-		element.src = source
-		element.load()
+		this.#point(element, source)
+		// Publish last, so a listener that loads another source wins.
+		this.#write({
+			source,
+			playing: false,
+			currentTime: 0,
+			duration: 0,
+			buffered: [],
+			error: null,
+			rate: element.playbackRate
+		})
 	}
 
 	/** Seek to a position in seconds. */
 	seek(seconds: number): void {
 		const element = this.#element
 		if (!element) return
-		if (this.#interruption) this.#interruption.seek = seconds
-		element.currentTime = seconds
-		this.#write({ currentTime: element.currentTime })
+		// An element throws on this too, and a held position must never do so later.
+		if (!Number.isFinite(seconds)) throw new TypeError("A seek needs a finite number.")
+		if (this.#unlocking || this.#position !== null) this.#position = seconds
+		if (!this.#unlocking) element.currentTime = seconds
+		this.#write({ currentTime: this.#unlocking ? seconds : element.currentTime })
 	}
 
 	/** Pause the element. */
 	pause(): void {
-		if (this.#interruption) this.#interruption.resume = false
-		this.#element?.pause()
+		this.#withdraw()
+		const element = this.#element
+		if (!element || this.#unlocking) return
+		if (this.#recovery && !element.paused) this.#pausing = true
+		element.pause()
 	}
 
 	/** Unlock the element for this session, then play a source. A refused
 	 * unlock or play returns false and never throws. A refusal sets
 	 * lastPlayError with the browser name and message, and a success
-	 * clears it. */
+	 * clears it. A play made during a source recovery answers once the
+	 * recovery ends. A pause or another load made meanwhile wins, and the
+	 * play returns false with no refusal. */
 	async play(source?: string): Promise<boolean> {
-		const target = source ?? this.source
-		if (!target) {
+		if (!(source ?? this.source)) {
 			this.#write({ lastPlayError: { name: "NoSourceError", message: "No source to play." } })
 			return false
 		}
+		const intent = this.#intent
+		// Compare now. A recovery may swap the source during the unlock.
+		const wanted = source !== this.source ? source : undefined
 		if (!(await this.unlock())) return false
-		if (target !== this.#loaded) this.load(target)
-		const element = this.#element
-		if (!element) {
-			this.#write({ lastPlayError: { name: "UnknownError", message: "No element to play." } })
-			return false
-		}
-		if (this.#interruption) this.#interruption.resume = true
-		try {
-			await element.play()
-			this.#write({ lastPlayError: null })
-			return true
-		} catch (error) {
-			this.#write({ lastPlayError: toRefusal(error) })
-			return false
+		if (intent !== this.#intent) return false
+		if (wanted !== undefined && wanted !== this.source) this.load(wanted)
+		return this.#start(this.#ensureElement())
+	}
+
+	/** Play the element and answer with what came of it. A source that fails
+	 * under the play is not the answer while a recovery may replace it, so
+	 * the play waits and tries the fresh source. */
+	async #start(element: HTMLMediaElement): Promise<boolean> {
+		const intent = this.#intent
+		for (;;) {
+			if (this.#unlocking) await this.#unlocking
+			else if (this.#recovery && this.#recoverable()) {
+				// This play carries on by itself, so the recovery need not.
+				this.#recovery.resume = false
+				this.#waiting ??= Promise.withResolvers<void>()
+				await this.#waiting.promise
+			} else {
+				const refusal = this.#deadSource()
+				if (refusal) {
+					this.#write({ lastPlayError: refusal })
+					return false
+				}
+				const spent = this.#resolutions
+				try {
+					await element.play()
+					if (intent !== this.#intent) return false
+					this.#write({ lastPlayError: null })
+					return true
+				} catch (error) {
+					if (intent !== this.#intent) return false
+					// Firefox refuses the play before it fires the error event.
+					this.#onError()
+					const recovering = this.#recovery !== null && this.#recoverable()
+					const recovered = this.#resolutions !== spent
+					if (!recovering && !recovered) {
+						this.#refuse(this.#deadSource() ?? error)
+						return false
+					}
+				}
+			}
+			if (intent !== this.#intent) return false
 		}
 	}
 
+	/** The refusal of a source that failed for good, or null. An element that
+	 * lost its transfer leaves a play pending forever, so ask here first. A
+	 * lost sink leaves the source sound. */
+	#deadSource(): PlayRefusal | null {
+		const error = this.#state.error
+		if (!error || error.failure === "output") return null
+		return { name: "NotSupportedError", message: error.message }
+	}
+
+	/** Publish a refused play, unless a pause or a load cut it short. */
+	#refuse(error: unknown): void {
+		const refusal = toRefusal(error)
+		if (refusal.name !== INTERRUPTED) this.#write({ lastPlayError: refusal })
+	}
+
+	/** Take back every play that still waits, for a pause or a load. */
+	#withdraw(): void {
+		this.#intent += 1
+		if (this.#recovery) this.#recovery.resume = false
+		this.#wake()
+	}
+
+	/** Let the plays that wait on a recovery look again. */
+	#wake(): void {
+		this.#waiting?.resolve()
+		this.#waiting = null
+	}
+
+	/** Give the element a source and put back the held position and speed. A
+	 * prime under way owns the element, and it points at the published source
+	 * when it ends. */
+	#point(element: HTMLMediaElement, source: string): void {
+		if (this.#unlocking) return
+		this.#replace(element, source)
+		if (this.#position !== null) element.currentTime = this.#position
+	}
+
+	/** Swap the element's source. An element falls back to its default speed
+	 * on every new source, so read the speed first and set it again. */
+	#replace(element: HTMLMediaElement, source: string): void {
+		const rate = element.playbackRate
+		this.#fault = null
+		this.#pausing = false
+		element.src = source
+		element.load()
+		element.playbackRate = rate
+	}
+
 	/** Spend the first gesture on the element. Later calls reuse the same
-	 * promise, so the priming play runs once per session. A refused prime
-	 * clears the promise, so the next gesture retries. */
+	 * promise, so the priming play runs once per session. The prime clears
+	 * the promise when it ends, so the next gesture retries a refused one. */
 	async unlock(): Promise<boolean> {
 		const element = this.#ensureElement()
 		if (this.#unlocked) return true
-		if (!this.#unlocking) {
-			this.#unlocking = this.#prime(element).then((unlocked) => {
-				if (!unlocked) this.#unlocking = null
-				return unlocked
-			})
-		}
+		this.#unlocking ??= this.#prime(element)
 		return this.#unlocking
 	}
 
@@ -297,7 +404,9 @@ export class AudioPlayer extends Notifier {
 		if (this.#element) return this.#element
 		if (this.#supplied) {
 			const adopted = this.#supplied
-			adopted.playbackRate = this.#state.rate
+			// A caller who set no speed here may have set a default on the element.
+			const rate = this.#state.rate
+			adopted.playbackRate = rate === 1 ? adopted.defaultPlaybackRate : rate
 			this.#listen(adopted)
 			this.#element = adopted
 			return adopted
@@ -318,7 +427,7 @@ export class AudioPlayer extends Notifier {
 		element.addEventListener("timeupdate", this.#readClock)
 		element.addEventListener("seeked", this.#readClock)
 		element.addEventListener("durationchange", this.#readTimeline)
-		element.addEventListener("loadedmetadata", this.#readTimeline)
+		element.addEventListener("loadedmetadata", this.#onMetadata)
 		element.addEventListener("progress", this.#readBuffered)
 		element.addEventListener("play", this.#onPlay)
 		element.addEventListener("pause", this.#onPause)
@@ -330,35 +439,53 @@ export class AudioPlayer extends Notifier {
 	/** Play a silent clip inside the gesture, then rewind and restore the
 	 * mute state the element carried. A muted clip unlocks a mobile browser,
 	 * and the rewind hides the clip from the user. An element the caller
-	 * muted in its own markup comes out of the prime as it went in. A
+	 * muted in its own markup comes out of the prime as it went in, and one
+	 * the caller unmuted meanwhile stays so. The clip takes the place of the
+	 * published source, so the end puts that source and its position back. A
 	 * refusal sets lastPlayError, and a success clears it. */
 	async #prime(element: HTMLMediaElement): Promise<boolean> {
-		this.#loaded = silentClip
+		// A source at its start keeps none, so an address may name its own start.
+		if (this.source !== null && element.currentTime > 0) this.#position ??= element.currentTime
 		const mutedBefore = element.muted
 		element.muted = true
-		element.src = silentClip
+		this.#replace(element, silentClip)
+		let refusal: unknown = null
 		try {
 			await element.play()
+			this.#pausing = true
 			element.pause()
 			element.currentTime = 0
-			element.muted = mutedBefore
 			this.#unlocked = true
-			this.#write({ lastPlayError: null })
-			return true
 		} catch (error) {
-			element.muted = mutedBefore
-			this.#write({ lastPlayError: toRefusal(error) })
-			return false
+			refusal = error
 		}
+		if (element.muted) element.muted = mutedBefore
+		this.#unlocking = null
+		const unlocked = this.#unlocked
+		// A recovery under way points the element itself.
+		if (this.source !== null && !this.#recovery) {
+			this.#resolutions = 0
+			this.#point(element, this.source)
+			this.#write({ playing: false, error: null })
+		}
+		if (unlocked) this.#write({ lastPlayError: null })
+		else this.#refuse(refusal)
+		return unlocked
+	}
+
+	/** The element, or null while a prime holds the silent clip in it. The
+	 * clip's own events say nothing about the caller's source. */
+	get #media(): HTMLMediaElement | null {
+		return this.#unlocking ? null : this.#element
 	}
 
 	#readClock = (): void => {
-		const element = this.#element
+		const element = this.#media
 		if (element) this.#write({ currentTime: element.currentTime })
 	}
 
 	#readTimeline = (): void => {
-		const element = this.#element
+		const element = this.#media
 		if (!element) return
 		this.#write({
 			duration: Number.isFinite(element.duration) ? element.duration : 0,
@@ -366,8 +493,21 @@ export class AudioPlayer extends Notifier {
 		})
 	}
 
+	/** Put a held position back again. An engine that drops a seek without
+	 * metadata keeps this one, and one that honoured the first repeats the
+	 * same value. */
+	#onMetadata = (): void => {
+		const element = this.#media
+		if (element && this.#position !== null) {
+			element.currentTime = this.#position
+			this.#position = null
+			this.#write({ currentTime: element.currentTime })
+		}
+		this.#readTimeline()
+	}
+
 	#readBuffered = (): void => {
-		const element = this.#element
+		const element = this.#media
 		if (element) this.#write({ buffered: this.#spans(element) })
 	}
 
@@ -378,10 +518,17 @@ export class AudioPlayer extends Notifier {
 	}
 
 	#onPlay = (): void => {
-		this.#write({ playing: true })
+		if (!this.#media) return
+		// The player plays nothing during a recovery, so the caller did.
+		if (this.#recovery) this.#recovery.resume = true
+		else this.#write({ playing: true })
 	}
 
 	#onPause = (): void => {
+		if (!this.#media) return
+		// A pause the caller made on the element itself counts like a pause here.
+		if (this.#recovery && !this.#pausing) this.#withdraw()
+		this.#pausing = false
 		this.#write({ playing: false })
 	}
 
@@ -391,9 +538,9 @@ export class AudioPlayer extends Notifier {
 	}
 
 	#onError = (): void => {
-		const element = this.#element
+		const element = this.#media
 		const media = element?.error
-		const source = this.#loaded
+		const source = this.source
 		/* An error that lands on an element which still plays needs one
 		 * question first: did the source die, or only the sink? The element
 		 * state cannot answer it, because a fatal fault in bytes the browser
@@ -407,6 +554,9 @@ export class AudioPlayer extends Notifier {
 		 * and the bytes stay out of question. Every other still playing error
 		 * keeps today's classify path and clears playing. */
 		if (!media || !source || media.code === 1) return
+		// A source under recovery is known to be broken, so it fails once.
+		if (media === this.#fault || this.#recovery) return
+		this.#fault = media
 
 		if (
 			!element.paused &&
@@ -417,31 +567,29 @@ export class AudioPlayer extends Notifier {
 			this.#write({ error: { failure: "output", message: media.message } })
 			return
 		}
-		const interruption: Interruption = { seek: null, resume: this.#state.playing }
-		this.#interruption = interruption
+		const recovery: Recovery = { resume: this.#state.playing }
+		this.#recovery = recovery
+		this.#position ??= element.currentTime
 		this.#write({ playing: false })
-		void this.#handle(media, source, interruption)
+		void this.#handle(media, source, recovery)
 	}
 
 	/** Classify the failure, then publish it if the source still stands. A
 	 * network failure with a resolver and budget left recovers instead: an
 	 * expired signature refuses the fetch while the bytes stay sound, so a
 	 * fresh source heals it. A decode failure never recovers, because a new
-	 * signature cannot fix bytes the browser already refused to read. A
-	 * source swap during the check makes the result stale. */
-	async #handle(media: MediaError, source: string, interruption: Interruption): Promise<void> {
+	 * signature cannot fix bytes the browser already refused to read. A load
+	 * during the check makes the result stale, even of the same source. */
+	async #handle(media: MediaError, source: string, recovery: Recovery): Promise<void> {
 		const failure = await this.#classify(media.code, source)
-		if (this.#loaded !== source) return
-		if (
-			failure === "network" &&
-			this.resolveSource &&
-			this.#resolutions < this.resolveBudget
-		) {
-			await this.#recover(source, interruption)
-			return
-		}
-		this.#interruption = null
-		this.#write({ error: { failure, message: media.message } })
+		if (this.#recovery !== recovery) return
+		if (failure === "network" && this.#recoverable()) await this.#recover(recovery)
+		else this.#fail({ failure, message: media.message })
+	}
+
+	/** True when a network failure may still ask for a fresh source. */
+	#recoverable(): boolean {
+		return Boolean(this.resolveSource) && this.#resolutions < this.resolveBudget
 	}
 
 	async #classify(code: number, source: string): Promise<PlaybackFailure> {
@@ -454,56 +602,44 @@ export class AudioPlayer extends Notifier {
 	 * the play or pause state the error interrupted. A seek, a pause, or a
 	 * play the caller made meanwhile wins over what the error interrupted.
 	 * A resolver that keeps refusing spends the budget, and the last refusal
-	 * publishes through the existing failure shape. A source swap meanwhile
-	 * makes the answer stale, so the run stops there. */
-	async #recover(source: string, interruption: Interruption): Promise<void> {
+	 * publishes through the existing failure shape. A load meanwhile makes
+	 * the answer stale, so the run stops there. */
+	async #recover(recovery: Recovery): Promise<void> {
 		const element = this.#element
 		const resolve = this.resolveSource
 		if (!element || !resolve) return
-		this.#resolutions += 1
 		this.#write({ recoveries: this.#state.recoveries + 1 })
-		const position = element.currentTime
+		if (this.#recovery !== recovery) return
 		let fresh: string
 		try {
 			fresh = await resolve()
 		} catch (error) {
-			if (this.#loaded !== source) return
-			this.#interruption = null
-			this.#write({ playing: false, error: { failure: "network", message: String(error) } })
+			if (this.#recovery === recovery) this.#fail({ failure: "network", message: String(error) })
 			return
 		}
-		if (this.#loaded !== source) return
-		this.#loaded = fresh
-		this.#write({ source: fresh, error: null })
-		/* Restore the position at once, and again once the fresh metadata
-		 * lands. An engine that drops a seek without metadata keeps the
-		 * second one, and one that honours the first repeats the same
-		 * value. */
-		const restore = (): void => {
-			element.currentTime = interruption.seek ?? position
-			this.#write({ currentTime: element.currentTime })
-		}
-		element.src = fresh
-		element.load()
-		restore()
-		element.addEventListener(
-			"loadedmetadata",
-			() => {
-				// Another load or a newer failure owns the element by now.
-				if (this.#interruption !== interruption) return
-				restore()
-				this.#interruption = null
-			},
-			{ once: true }
-		)
-		if (interruption.resume) {
-			try {
-				await element.play()
-				this.#write({ lastPlayError: null })
-			} catch (error) {
-				this.#write({ lastPlayError: toRefusal(error) })
-			}
-		}
+		if (this.#recovery !== recovery) return
+		this.#resolutions += 1
+		this.#recovery = null
+		this.#point(element, fresh)
+		const intent = this.#intent
+		this.#write({
+			source: fresh,
+			error: null,
+			currentTime: this.#position ?? element.currentTime,
+			rate: element.playbackRate
+		})
+		this.#wake()
+		if (recovery.resume && intent === this.#intent) await this.#start(element)
+	}
+
+	/** End the recovery with a failure. The pause settles a play the dead
+	 * source would leave pending forever. */
+	#fail(error: PlaybackError): void {
+		this.#recovery = null
+		this.#position = null
+		if (!this.#unlocking) this.#element?.pause()
+		this.#write({ playing: false, error })
+		this.#wake()
 	}
 
 	/** A source error covers a file the browser never fetched and bytes it
