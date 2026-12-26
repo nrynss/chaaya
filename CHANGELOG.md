@@ -15,6 +15,13 @@ Work merged since the last tag sits under Unreleased.
   no longer wires audio nodes. Those nodes stayed connected on a supplied
   context, and they could replace the nodes of a newer take.
 
+### Changed
+
+- The package description names the framework-neutral core and its Svelte 5,
+  React, and Blood bindings. The manifest carries a `repository` field.
+- Every README link is a full GitHub address, so it opens from the npm page.
+  The page links went to routes that exist only in a running checkout.
+
 ## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
 
 0.8.0 adds a binding for apps written in Blood. The release is additive.
