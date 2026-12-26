@@ -28,6 +28,10 @@ const MARKER_BURST_SECONDS = 0.025
  * without cutting a burst in half. */
 const OMIT_MARKER_INDEX = 0
 
+/** The share of the loudest window that a silent one stays under. The tone
+ * between the markers reads about a quarter. */
+const SILENCE_SHARE = 0.1
+
 /** One take of the generated signal, read back from the page and from disk. */
 interface Take {
 	/** What the marker reader found in the saved bytes. */
@@ -38,6 +42,8 @@ interface Take {
 	readonly startElapsed: number
 	/** The context clock when the take reached its end. */
 	readonly stopElapsed: number
+	/** The context clock when the page asked the take to stop. */
+	readonly stopAsked: number
 	/** The span of one captured block, the tolerance a length check allows. */
 	readonly blockSeconds: number
 	/** The container type the recorder reported. */
@@ -128,6 +134,7 @@ async function record(page: Page, mode: "compressed" | "pcm", attempt: number, o
 		reportedRate: await number(page, "rate"),
 		startElapsed: await number(page, "start-elapsed"),
 		stopElapsed: await number(page, "stop-elapsed"),
+		stopAsked: await number(page, "stop-asked"),
 		blockSeconds: await number(page, "block-seconds"),
 		mimeType: (await page.getByTestId("mime").textContent())?.trim() ?? ""
 	}
@@ -163,7 +170,7 @@ function mergedOnsets(onsets: readonly number[]): number[] {
  * burst merged into its neighbour's leaves the energy without an onset of
  * its own, and a lost marker leaves the continuous tone alone, so the
  * levels separate the two. */
-function slotCarriesBurst(take: Take, position: number): boolean {
+function slotCarriesBurst(take: Omit<Take, "stopAsked">, position: number): boolean {
 	const levels = take.reading.envelopeLevels
 	const windowSeconds = take.reading.envelopeWindowSeconds
 	if (windowSeconds <= 0) return false
@@ -178,8 +185,27 @@ function slotCarriesBurst(take: Take, position: number): boolean {
 	return false
 }
 
+/** How long the take stays silent before the signal's tone begins. */
+function leadingSilence(reading: MarkerReading): number {
+	const first = reading.envelopeLevels.findIndex((level) => level > SILENCE_SHARE)
+	return Math.max(0, first) * reading.envelopeWindowSeconds
+}
+
+/** A take holds the audio from its start until the stop reaches the audio
+ * thread. That moment lies between the request and the end, and a loaded host
+ * can put them far apart. So each bound uses its own reading. */
+function checkLength(take: Take): void {
+	expect(take.stopAsked).toBeGreaterThan(0)
+	expect(take.reading.durationSeconds).toBeGreaterThanOrEqual(
+		take.stopAsked - take.startElapsed - take.blockSeconds
+	)
+	expect(take.reading.durationSeconds).toBeLessThanOrEqual(
+		take.stopElapsed - take.startElapsed + take.blockSeconds
+	)
+}
+
 /** The checks both modes owe the generated signal. */
-function checkMarkers(take: Take): void {
+function checkMarkers(take: Omit<Take, "stopAsked">): void {
 	const onsets = expectedOnsets(take.startElapsed, take.stopElapsed)
 	const bursts = mergedOnsets(take.reading.onsetsSeconds)
 
@@ -232,6 +258,10 @@ function checkMarkers(take: Take): void {
 	// check places the bytes against the signal and judges the slots that
 	// placement puts inside them.
 	const span = take.reading.durationSeconds
+	// A loaded host can hand the stream over late. The tone opens the signal,
+	// so the silence before it is that delay, and the first burst may sit as
+	// much later. A lost marker leaves the tone in place and gains nothing.
+	const late = leadingSilence(take.reading)
 
 	// Each candidate names the slot the first burst sits on. A candidate is
 	// valid when at most one burst sits outside the slots it covers, because
@@ -243,7 +273,7 @@ function checkMarkers(take: Take): void {
 	let bestLastOffset = -1
 	for (let first = 0; first < onsets.length; first += 1) {
 		const head = onsets[first] - bursts[0]
-		if (head < -drift) continue
+		if (head < -drift - late) continue
 		const missing: number[] = []
 		let covered = 0
 		let extras = 0
@@ -317,10 +347,7 @@ test.describe("a granted microphone", () => {
 			const judge = (take: Take): void => {
 				checkMarkers(take)
 				expect(take.mimeType).toContain(mode === "pcm" ? "audio/wav" : "audio/")
-				const elapsed = take.stopElapsed - take.startElapsed
-				expect(Math.abs(take.reading.durationSeconds - elapsed)).toBeLessThanOrEqual(
-					take.blockSeconds
-				)
+				checkLength(take)
 			}
 			// A first click can land while the page module has not yet installed
 			// the recorder's blob hook, so the take can complete without the page
@@ -376,8 +403,7 @@ test.describe("a granted microphone", () => {
 			expect(collectedEveryNativeByte).toBe(true)
 			expect(mergedOnsets(current.reading.onsetsSeconds)).toHaveLength(14)
 			checkMarkers(current)
-			expect(Math.abs(current.reading.durationSeconds - (current.stopElapsed - current.startElapsed)))
-				.toBeLessThanOrEqual(current.blockSeconds)
+			checkLength(current)
 		}
 		let take = await record(page, "compressed", 0)
 		let judged = false

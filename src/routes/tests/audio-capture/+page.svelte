@@ -43,6 +43,10 @@
 	let microphone = $state<GeneratedMicrophone | null>(null)
 	let startElapsed = $state(0)
 	let stopElapsed = $state(0)
+	/** The clock when the page asked a take to stop. The take ends between
+	 * this reading and the one above, because the audio thread runs on until
+	 * the request reaches it. */
+	let stopAsked = $state(0)
 	let stream: MediaStream | null = null
 	let sharedContext: AudioContext | null = null
 	let ownedContextState = $state("none")
@@ -72,6 +76,7 @@
 	async function start(mode: CaptureMode, refused = false): Promise<void> {
 		startElapsed = 0
 		stopElapsed = 0
+		stopAsked = 0
 		const owned = mode === "pcm" && page.url.searchParams.get("context") === "owned"
 		// The owned flow starts the signal only after the product's own path
 		// has carried three sounding chunks, so the pipeline is stably
@@ -147,6 +152,7 @@
 		signalWatch = setInterval(() => {
 			if (take.state === "recording" && (microphone?.elapsedSeconds() ?? 0) < TAKE_SECONDS) return
 			clearInterval(signalWatch)
+			stopAsked = microphone?.elapsedSeconds() ?? 0
 			void take.stop()
 		}, 20)
 	}
@@ -383,6 +389,7 @@
 	<p data-testid="block-seconds">{recorder?.chunkSeconds ?? 0}</p>
 	<p data-testid="start-elapsed">{startElapsed}</p>
 	<p data-testid="stop-elapsed">{stopElapsed}</p>
+	<p data-testid="stop-asked">{stopAsked}</p>
 	<p data-testid="probe-tone">{probeTone}</p>
 	<p data-testid="probe-failure">{probeFailure}</p>
 	<button data-testid="start-compressed" onclick={() => start("compressed")}>
