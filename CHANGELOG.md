@@ -3,6 +3,80 @@
 Changes that reach the published package. A release section names its tag.
 Work merged since the last tag sits under Unreleased.
 
+## 0.8.1 - 2026-12-26 (tag `v0.8.1`)
+
+0.8.1 fixes capture and playback commands that overlap, PCM capture startup,
+and source recovery. It also corrects the npm metadata. No declaration changes
+shape. The only differences from `api/0.8.0/` are comments, on the package
+root, `AudioRecorder` and `AudioPlayer`. `api/0.8.1/` is the frozen record for
+this release.
+
+### Fixed
+
+- A PCM take on `AudioRecorder` runs its audio context before it loads the
+  capture worklet. On WebKit for Linux, a context that started while the
+  module loaded could hang the whole page, so the take stayed in
+  `requesting` for good.
+- A PCM take that ends while it starts, through `reset()` or a lost track,
+  no longer wires audio nodes. Those nodes stayed connected on a supplied
+  context, and they could replace the nodes of a newer take.
+- `AudioPlayer` keeps a seek, a pause, or a play made while it swaps an
+  expired source for a fresh one. The recovery used to put back the position
+  and the play state it found at the failure.
+- An old PCM take no longer ends a newer one. A `reset()` or a second `stop()`
+  during a stop, then a `start()`, lost the new take its microphone within a
+  second.
+- A compressed take that was reset leaves no audio in the next take. A block
+  that arrived after the reset used to open the next recording.
+- A second `stop()` on `AudioRecorder` returns the promise of the first. Both
+  resolve once the recording is ready. The first promise used to hang, and the
+  second could resolve with no result.
+- A compressed `stop()` waits for the recording when the device has just ended.
+- `reset()` settles a pending `start()`, even while the browser still asks for
+  the microphone.
+- A take that `onChunk` resets no longer leaves a block behind in the count.
+- A cancelled start or stop of a recording session no longer resets a newer
+  take on the same capture port.
+- `AudioPlayer` keeps its speed across a load, the first play, and a source
+  recovery. The element used to fall back to its default speed.
+- A source recovery stops when the same source is loaded again. It also yields
+  to a listener that loads another source. The old recovery used to replace the
+  new load.
+- `play()` answers for the source that ends up playing. It used to answer false
+  when a recovery then played the fresh source. So a play made during a
+  recovery waits until that recovery ends. It waits for good when
+  `resolveSource` never answers. A pause or another load frees it.
+- A failure that no recovery repairs now pauses the element. Firefox used to
+  play out what it had buffered while `playing` said false.
+- A pause or another load that cuts a play short no longer sets
+  `lastPlayError`. The play still answers false.
+- A pause or a load right after a play wins. The play used to wait for the
+  unlock and then start anyway. The first gesture still unlocks the element.
+- `play()` with a new address loads it at once, before the unlock ends. So a
+  `seek()` right after it holds, and a later `play()` without an address
+  plays it. A refused unlock now leaves that address loaded.
+- The first play keeps a seek made before it, and the unlock puts a loaded
+  source back. The silent clip that unlocks the element used to drop both, and
+  its events and its position used to reach the published state.
+- A seek made before a source has its metadata no longer moves the source
+  loaded after it.
+- A clip that ended before its source needed a recovery comes back at its
+  beginning, so the next play starts there.
+- `play()` answers false at once on a source that failed for good. After a lost
+  transfer it used to stay pending forever in Chromium and Firefox. Load the
+  source again to retry it.
+- The upload client and the peaks worker client run in a browser without
+  `Promise.withResolvers`, such as Safari before 17.4, Chrome before 119, and
+  Firefox before 121.
+
+### Changed
+
+- The package description names the framework-neutral core and its Svelte 5,
+  React, and Blood bindings. The manifest carries a `repository` field.
+- Every README link to a file or a page in the repository is a full GitHub
+  address, so it opens from the npm page. The page links went to routes that
+  exist only in a running checkout.
+
 ## 0.8.0 - 2026-12-26 (tag `v0.8.0`)
 
 0.8.0 adds a binding for apps written in Blood. The release is additive.

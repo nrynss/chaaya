@@ -1,8 +1,12 @@
 {
   "name": "@nrynss/chaaya",
-  "version": "0.8.0",
-  "description": "A Svelte 5 kit of behaviour, not looks. Each app keeps its own visual identity.",
+  "version": "0.8.1",
+  "description": "A framework-neutral kit of behaviour, not looks, with Svelte 5, React, and Blood bindings. Each app keeps its own visual identity.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nrynss/chaaya.git"
+  },
   "private": false,
   "type": "module",
   "engines": {

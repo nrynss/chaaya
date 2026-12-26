@@ -7,6 +7,7 @@ class FakeElement extends EventTarget {
 	currentTime = 0
 	duration = Number.NaN
 	playbackRate = 1
+	defaultPlaybackRate = 1
 	paused = true
 	muted = false
 	src = ""
@@ -102,6 +103,74 @@ describe("AudioPlayer notifications", () => {
 		// The count, then the swap. The restored position equals the held
 		// one, so it adds nothing.
 		expect(heard()).toBe(2)
+	})
+
+	describe("commands during a source recovery", () => {
+		/** Fail a playing take at 3 seconds and hold the resolver's answer. */
+		function interrupted() {
+			const answer = Promise.withResolvers<string>()
+			const element = new FakeElement()
+			const player = new AudioPlayer({
+				element: element as unknown as HTMLMediaElement,
+				resolveSource: () => answer.promise
+			})
+			player.load("https://media.example/take.wav")
+			element.fire("play")
+			element.currentTime = 3
+			element.fire("timeupdate")
+			element.error = { code: 2, message: "network" }
+			element.fire("error")
+			const swap = async (): Promise<void> => {
+				await vi.waitFor(() => expect(player.recoveries).toBe(1))
+				answer.resolve("https://media.example/fresh.wav")
+				await vi.waitFor(() => expect(player.source).toBe("https://media.example/fresh.wav"))
+				// A load drops the position, the way an element does.
+				element.currentTime = 0
+			}
+			const played = vi.spyOn(element, "play")
+			return { player, element, swap, plays: () => played.mock.calls.length }
+		}
+
+		it("restores the position and the play state when nothing was asked", async () => {
+			const { element, swap, plays } = interrupted()
+			await swap()
+			element.fire("loadedmetadata")
+			expect(element.currentTime).toBe(3)
+			expect(plays()).toBe(1)
+		})
+
+		it("keeps a seek made while the resolver answers", async () => {
+			const { player, element, swap } = interrupted()
+			await vi.waitFor(() => expect(player.recoveries).toBe(1))
+			player.seek(50)
+			await swap()
+			element.fire("loadedmetadata")
+			expect(player.currentTime).toBe(50)
+		})
+
+		it("keeps a seek made before the fresh metadata lands", async () => {
+			const { player, element, swap } = interrupted()
+			await swap()
+			player.seek(50)
+			element.fire("loadedmetadata")
+			expect(player.currentTime).toBe(50)
+		})
+
+		it("stays paused after a pause made while the resolver answers", async () => {
+			const { player, swap, plays } = interrupted()
+			await vi.waitFor(() => expect(player.recoveries).toBe(1))
+			player.pause()
+			await swap()
+			expect(plays()).toBe(0)
+		})
+
+		it("leaves the position of a source loaded before the fresh metadata", async () => {
+			const { player, element, swap } = interrupted()
+			await swap()
+			player.load("https://media.example/other.wav")
+			element.fire("loadedmetadata")
+			expect(player.currentTime).toBe(0)
+		})
 	})
 
 	it("notifies nothing for events that change no published value", () => {

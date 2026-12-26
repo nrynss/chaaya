@@ -15,6 +15,9 @@
 		markerMs: 25
 	}
 
+	/** How far into the six blocks the flush cuts, in seconds. */
+	const FLUSH_AFTER_SECONDS = 0.35
+
 	type StreamState = {
 		readonly blockStarts: number[]
 		readonly blockEnds: number[]
@@ -75,9 +78,11 @@
 	async function playThenFlush(): Promise<void> {
 		if (!context || !player) await open()
 		for (let slot = 1; slot <= 6; slot += 1) player?.push(block(slot))
-		const { promise, resolve } = Promise.withResolvers<void>()
-		setTimeout(resolve, 350)
-		await promise
+		// The blocks play on the audio clock, so the cut waits on that clock.
+		const cutAt = (player?.blocks[0].startTime ?? 0) + FLUSH_AFTER_SECONDS
+		while (context && context.currentTime < cutAt) {
+			await new Promise((resolve) => setTimeout(resolve, 5))
+		}
 		player?.flush()
 	}
 

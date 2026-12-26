@@ -38,7 +38,7 @@ export interface GeneratedInputOptions {
 	readonly markerMs?: number
 	/** The marker a take leaves out, so a reader sees a gap. None by default. */
 	readonly omitMarkerIndex?: number
-	/** How long a take records in seconds. 1.6 by default. */
+	/** How long a take records in seconds, on the audio clock. 1.6 by default. */
 	readonly recordSeconds?: number
 	/** The container a take records into. The helper picks one when absent. */
 	readonly mimeType?: string
@@ -107,9 +107,7 @@ function resolveInput(options: GeneratedInputOptions): ResolvedInput {
 }
 
 function wait(ms: number): Promise<void> {
-	const { promise, resolve } = Promise.withResolvers<void>()
-	setTimeout(resolve, ms)
-	return promise
+	return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function pickMimeType(): string | null {
@@ -212,6 +210,10 @@ function createGeneratedStream(options: GeneratedInputOptions, context: AudioCon
 	signalBuffer.getChannelData(0).set(samples)
 	source.buffer = signalBuffer
 	const destination = context.createMediaStreamDestination()
+	/* One channel, as a microphone has. WebKit for Linux can hand over the two
+	 * channels of a stream one render quantum apart. Their mix then fades the
+	 * signal, by a different share on each take and even within one. */
+	destination.channelCount = 1
 	if (pilotFrames > 0) {
 		pilotSource.loop = true
 		pilotSource.loopEnd = pilotFrames / settings.sampleRate
@@ -349,7 +351,9 @@ export async function recordGeneratedTake(
 	await started
 	const startedAt = context.currentTime
 	source.start()
-	await wait(settings.recordSeconds * 1000)
+	// The signal runs on the audio clock, and a loaded host lets that clock
+	// fall behind a timer. So the clock ends the take, and never the timer.
+	while (context.currentTime - startedAt < settings.recordSeconds) await wait(10)
 	recorder.stop()
 	await stopped
 	const elapsedSeconds = context.currentTime - startedAt

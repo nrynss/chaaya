@@ -69,9 +69,9 @@ What the kit covers, and what it does not:
 - **Framework:** none in the core. Every stateful class is an observable on
   `@nrynss/chaaya/core`. `@nrynss/chaaya/svelte` binds it to Svelte 5 and
   `@nrynss/chaaya/react` to React. `@nrynss/chaaya/blood` connects a Blood
-  WebAssembly module to the same observables. See [docs/bindings.md](docs/bindings.md).
+  WebAssembly module to the same observables. See [docs/bindings.md](https://github.com/nrynss/chaaya/blob/main/docs/bindings.md).
 
-The written page is [docs/scope.md](docs/scope.md).
+The written page is [docs/scope.md](https://github.com/nrynss/chaaya/blob/main/docs/scope.md).
 
 Published as `@nrynss/chaaya`.
 
@@ -225,7 +225,7 @@ and an `ApiErrorParser` (`parseError` on `createApi`). Optional hooks are
 `shouldAccept`, `fetchState`, `prepareState`, `isTerminal`, and `requestInit`.
 `ok`, `fail`, `isRecord`, and `decodeJson` are the decoder primitives. The
 worked example that does not import Keel is
-[docs/adapters.md](docs/adapters.md). `keelFrameMap` and `keelErrorParser` are
+[docs/adapters.md](https://github.com/nrynss/chaaya/blob/main/docs/adapters.md). `keelFrameMap` and `keelErrorParser` are
 the same hooks aimed at Keel. `keelGate` in `src/lib/adapters/keel/gate.ts` is
 the passcode shape. Copy that, do not import it, when the backend is not Keel.
 
@@ -233,75 +233,76 @@ the passcode shape. Copy that, do not import it, when the backend is not Keel.
 
 The routes under `/docs` show each export with a working example. Every page
 is styled only by the reference stylesheet, so the behaviour shows without
-suggesting a look.
+suggesting a look. Run `npm run dev` in a checkout to open them. Each link
+below goes to the source of a page, or to a written guide.
 
-- [scope](/docs/scope): what Chaaya covers (SSE over fetch, upload shapes) and what it does not.
-- [bindings](/docs/bindings): the `Observable` contract, the Svelte, React, and
+- [scope](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/scope/+page.svelte): what Chaaya covers (SSE over fetch, upload shapes) and what it does not.
+- [bindings](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/bindings/+page.svelte): the `Observable` contract, the Svelte, React, and
   Blood bindings, and how to write one for another framework. The written page is
-  [docs/bindings.md](docs/bindings.md).
-- [Migrating from 0.5 to 0.6](docs/migrating-0.6.md): wrap every instance in
+  [docs/bindings.md](https://github.com/nrynss/chaaya/blob/main/docs/bindings.md).
+- [Migrating from 0.5 to 0.6](https://github.com/nrynss/chaaya/blob/main/docs/migrating-0.6.md): wrap every instance in
   `reactive`, take the teardown `attach()` returns, and the other 0.6 breaks.
-- [tokens](/docs/tokens): the fixed role names and a checker that reports a
+- [tokens](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/tokens/+page.svelte): the fixed role names and a checker that reports a
   role a theme block leaves out.
-- [theme](/docs/theme): the three-state theme mechanism and the head script
+- [theme](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/theme/+page.svelte): the three-state theme mechanism and the head script
   that paints the stored mode before first paint.
-- [api](/docs/api): the fetch client. The example passes the Keel error parser.
-- [auth](/docs/auth): a passcode on a caller-named header, and how `keelGate`
+- [api](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/api/+page.svelte): the fetch client. The example passes the Keel error parser.
+- [auth](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/auth/+page.svelte): a passcode on a caller-named header, and how `keelGate`
   is the adapter for one backend. The route matches the `@nrynss/chaaya/auth` export.
-- [adapters](/docs/adapters): how to write `frameMap` and `parseError` without
+- [adapters](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/adapters/+page.svelte): how to write `frameMap` and `parseError` without
   importing Keel. The copy-pasteable example is `docs/examples/plain-adapter.ts`.
-- [form-actions](/docs/form-actions): map `ApiError` into SvelteKit `fail` /
+- [form-actions](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/form-actions/+page.svelte): map `ApiError` into SvelteKit `fail` /
   `error` data via the shared `readApiError` path.
-- [job stream response](/docs/job-stream-response): `createJobStreamResponse` for a
+- [job stream response](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/job-stream-response/+page.svelte): `createJobStreamResponse` for a
   SvelteKit `+server.ts`.
-- [upload](/docs/upload): one-shot `uploadBlob` beside the chunked `Uploader`.
-- [job progress](/docs/job-progress): how any pipeline maps stages and counters
+- [upload](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/upload/+page.svelte): one-shot `uploadBlob` beside the chunked `Uploader`.
+- [job progress](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/job-progress/+page.svelte): how any pipeline maps stages and counters
   onto `JobProgress`, and how `JobStream` applies a frame map. The follow
   loop stays in core.
-- [SSE snapshot recovery](docs/sse-recovery.md): recover after a broker restart
+- [SSE snapshot recovery](https://github.com/nrynss/chaaya/blob/main/docs/sse-recovery.md): recover after a broker restart
   or replay gap, buffer live changes, and ignore superseded snapshot reads.
 - errors: `ChaayaError` from `@nrynss/chaaya/core` is the shape adapter authors
   can aim at. It has `code`, `message`, and optional `retryable` and `detail`.
   Core does not parse an envelope.
-- [wire](/docs/wire): the Keel adapter's error envelope and job event parsers.
-- [job](/docs/job): the Keel job stream.
-- [recording session](/docs/recording-session): headless capture-to-upload session state.
-- [audio capture](/docs/audio-capture): microphone capture in compressed and
+- [wire](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/wire/+page.svelte): the Keel adapter's error envelope and job event parsers.
+- [job](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/job/+page.svelte): the Keel job stream.
+- [recording session](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/recording-session/+page.svelte): headless capture-to-upload session state.
+- [audio capture](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-capture/+page.svelte): microphone capture in compressed and
   PCM modes, recorded from a generated signal.
-- [still capture](/docs/still-capture): a camera session and upright image
+- [still capture](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/still-capture/+page.svelte): a camera session and upright image
   preparation.
-- [share intake](/docs/share-intake): one payload from a share target launch.
-- [priced action](/docs/priced-action): quote, confirm, and run once.
-- [credit wallet](/docs/credit-wallet): a live balance, a refusal for lack
+- [share intake](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/share-intake/+page.svelte): one payload from a share target launch.
+- [priced action](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/priced-action/+page.svelte): quote, confirm, and run once.
+- [credit wallet](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/credit-wallet/+page.svelte): a live balance, a refusal for lack
   of balance, and a top-up return followed until the credit lands.
-- [audio upload](/docs/audio-upload): Keel's chunked upload, streamed to the
+- [audio upload](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-upload/+page.svelte): Keel's chunked upload, streamed to the
   route beside the page.
-- [audio playback](/docs/audio-playback): playback through one element
+- [audio playback](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-playback/+page.svelte): playback through one element
   unlocked by the first gesture, with seeking.
-- [video playback](/docs/video-playback): video through the same player,
+- [video playback](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/video-playback/+page.svelte): video through the same player,
   driven through an element the caller owns.
-- [audio stream](/docs/audio-stream): the PcmStreamPlayer that schedules
+- [audio stream](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-stream/+page.svelte): the PcmStreamPlayer that schedules
   arriving blocks gaplessly on a supplied context, with a flush that cuts
   cleanly.
-- [clip preview](/docs/clip-preview): timed clips previewed against a media
+- [clip preview](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/clip-preview/+page.svelte): timed clips previewed against a media
   element clock.
-- [audio levels](/docs/audio-levels): live levels read from a generated tone.
-- [audio peaks](/docs/audio-peaks): waveform peaks computed directly and in
+- [audio levels](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-levels/+page.svelte): live levels read from a generated tone.
+- [audio peaks](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/audio-peaks/+page.svelte): waveform peaks computed directly and in
   a worker, with agreement between the two.
-- [session guard](/docs/session-guard): the guard that closes one live
+- [session guard](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/session-guard/+page.svelte): the guard that closes one live
   session exactly once when its page goes away.
-- [transcript](/docs/transcript): timed words, the editor that cuts and
+- [transcript](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/transcript/+page.svelte): timed words, the editor that cuts and
   reverts ranges, the regions drawn from the cuts, and the follower that
   binds the words to playback.
-- [transcript video](/docs/transcript-video): the follower bound to a video
+- [transcript video](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/transcript-video/+page.svelte): the follower bound to a video
   element's clock.
-- [shortcuts](/docs/shortcuts): the registry and the help view it feeds.
-- [history](/docs/history): undo, redo, proposals, and commit
+- [shortcuts](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/shortcuts/+page.svelte): the registry and the help view it feeds.
+- [history](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/history/+page.svelte): undo, redo, proposals, and commit
   reconciliation.
-- [transcript stream](/docs/transcript-stream): fold timed-word SSE frames into the transcript editor list.
-- [timeline](/docs/timeline): geometry under zoom and scroll, segment edits
+- [transcript stream](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/transcript-stream/+page.svelte): fold timed-word SSE frames into the transcript editor list.
+- [timeline](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/timeline/+page.svelte): geometry under zoom and scroll, segment edits
   against snap targets, and handles that move by pointer and by keyboard.
-- [testing](/docs/testing): the contrast gate and the accessibility gate run
+- [testing](https://github.com/nrynss/chaaya/blob/main/src/routes/docs/testing/+page.svelte): the contrast gate and the accessibility gate run
   against the page itself, and the protocol asserts run against sample frames.
 
 ## Migration from 0.2.4 to 0.3.0
@@ -327,8 +328,8 @@ snapshot that omits the counter and the stage is another.
 ## Status
 
 Published on [npm](https://www.npmjs.com/package/@nrynss/chaaya) as
-`@nrynss/chaaya`. The current release is `0.8.0`, matching the frozen
-`api/0.8.0/` record and tag `v0.8.0`.
+`@nrynss/chaaya`. The current release is `0.8.1`, matching the frozen
+`api/0.8.1/` record and tag `v0.8.1`.
 
 ```sh
 npm install @nrynss/chaaya
@@ -338,10 +339,10 @@ npm install @nrynss/chaaya
 
 `api/<version>/` is the frozen public declarations for a version that has
 been tagged. It is history, not a copy that every pull request refreshes.
-`api/0.1.0` through `api/0.8.0` stay. Nothing in those directories is
+`api/0.1.0` through `api/0.8.1` stay. Nothing in those directories is
 rewritten.
 
-`api/0.8.0/` is the freeze for this release. The gate diffs `dist` against
+`api/0.8.1/` is the freeze for this release. The gate diffs `dist` against
 that record. It fails if a published record changes, and it fails if
 `package.json` is not strictly newer than every frozen record. The packed
 tarball is still typechecked. A record that exists must match the build,
@@ -350,7 +351,7 @@ exports. Before `1.0.0` a minor bump may remove declarations (`0.2.4` to
 `0.3.0`). A patch may not. From `1.0.0` only a major bump may remove them.
 
 The next freeze needs a package bump first. `tools/freeze-api.sh` refuses
-to overwrite `api/0.8.0/`. To add public declarations after a release,
+to overwrite `api/0.8.1/`. To add public declarations after a release,
 move `package.json` (and the lockfile root versions) to the next version
 with no record yet. The gate then defers the byte diff until that version
 is frozen.
@@ -374,4 +375,4 @@ before you publish.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/nrynss/chaaya/blob/main/LICENSE).

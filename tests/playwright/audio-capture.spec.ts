@@ -458,6 +458,37 @@ test.describe("a granted microphone", () => {
 		await expect(page.getByTestId("probe-failure")).toHaveText("")
 	})
 
+	test("a context runs before the recorder loads its worklet module", async ({ page }) => {
+		// WebKit on Linux can hang the page when a context starts while its
+		// first module is loading. The hang is rare, so this check reads the
+		// order that avoids it.
+		await page.addInitScript(() => {
+			const held = window as Window & { __loadStates?: string[] }
+			held.__loadStates = []
+			const owners = new WeakMap<AudioWorklet, BaseAudioContext>()
+			const getter = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "audioWorklet")?.get
+			if (!getter) throw new Error("This browser exposes no audioWorklet getter.")
+			Object.defineProperty(BaseAudioContext.prototype, "audioWorklet", {
+				configurable: true,
+				get(this: BaseAudioContext) {
+					const worklet = getter.call(this) as AudioWorklet
+					owners.set(worklet, this)
+					return worklet
+				}
+			})
+			const original = AudioWorklet.prototype.addModule
+			AudioWorklet.prototype.addModule = function (...args) {
+				held.__loadStates?.push(owners.get(this)?.state ?? "unknown")
+				return original.apply(this, args)
+			}
+		})
+		await page.goto("/tests/audio-capture")
+		await page.getByTestId("start-shared").click()
+		await expect(page.getByTestId("state")).toHaveText("recording")
+		const states = await page.evaluate(() => (window as Window & { __loadStates?: string[] }).__loadStates)
+		expect(states).toEqual(["running"])
+	})
+
 	test("the capture docs name the trio and pass the gates", async ({ page }) => {
 		await page.goto("/docs/audio-capture")
 		await expect(page.getByText("noise suppression and gain control")).toBeVisible()

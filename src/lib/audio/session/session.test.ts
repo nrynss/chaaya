@@ -221,6 +221,67 @@ test("cancel while the microphone is opening ends cancelled", async () => {
 	expect(session.error).toBeNull()
 })
 
+/** A capture whose start or stop settles only when the test says so. */
+function held(base: RecordingCapture, command: "start" | "stop") {
+	const waits: PromiseWithResolvers<void>[] = []
+	const capture: RecordingCapture = {
+		...base,
+		[command]: async () => {
+			const wait = Promise.withResolvers<void>()
+			waits.push(wait)
+			await wait.promise
+			await base[command]()
+		}
+	}
+	return { capture, waits }
+}
+
+test("a cancelled start that settles late leaves a newer start alone", async () => {
+	const box = rig()
+	const { capture, waits } = held(box.capture, "start")
+	const session = createRecordingSession({ capture, upload: box.upload })
+	const first = session.start()
+	session.cancel()
+	session.reset()
+	const second = session.start()
+	const resets = box.resets()
+	waits[0].resolve()
+	await expect(first).rejects.toBeInstanceOf(RecordingCancelled)
+	expect(box.resets()).toBe(resets)
+	// The newer start still holds the microphone, so a third one is busy.
+	await expect(session.start()).rejects.toMatchObject({ code: "busy" })
+	waits[1].resolve()
+	await second
+	expect([session.phase, capture.running()]).toEqual(["recording", true])
+})
+
+test("a cancelled stop that settles late leaves a newer take alone", async () => {
+	const box = rig()
+	const { capture, waits } = held(box.capture, "stop")
+	const session = createRecordingSession({ capture, upload: box.upload })
+	await session.start()
+	const stopping = session.stop()
+	session.reset()
+	await session.start()
+	const resets = box.resets()
+	waits[0].resolve()
+	await expect(stopping).rejects.toBeInstanceOf(RecordingCancelled)
+	expect([session.phase, box.resets()]).toEqual(["recording", resets])
+})
+
+test("a cancelled stop that settles late with no newer take resets the port once more", async () => {
+	const box = rig()
+	const { capture, waits } = held(box.capture, "stop")
+	const session = createRecordingSession({ capture, upload: box.upload })
+	await session.start()
+	const stopping = session.stop()
+	session.cancel()
+	const resets = box.resets()
+	waits[0].resolve()
+	await expect(stopping).rejects.toBeInstanceOf(RecordingCancelled)
+	expect(box.resets()).toBe(resets + 1)
+})
+
 test("a thrown start fails the session from idle", async () => {
 	const box = rig()
 	box.throwOnStart()
