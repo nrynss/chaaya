@@ -210,6 +210,10 @@ function createGeneratedStream(options: GeneratedInputOptions, context: AudioCon
 	signalBuffer.getChannelData(0).set(samples)
 	source.buffer = signalBuffer
 	const destination = context.createMediaStreamDestination()
+	/* One channel, as a microphone has. WebKit for Linux can hand over the two
+	 * channels of a stream one render quantum apart. Their mix then fades the
+	 * signal, by a different share on each take and even within one. */
+	destination.channelCount = 1
 	if (pilotFrames > 0) {
 		pilotSource.loop = true
 		pilotSource.loopEnd = pilotFrames / settings.sampleRate
