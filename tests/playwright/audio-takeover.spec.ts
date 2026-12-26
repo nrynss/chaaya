@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import type { Phase } from "../../src/routes/tests/audio-takeover/commands"
+import type { Engine, Phase } from "../../src/routes/tests/audio-takeover/commands"
 import type { TakeoverKit } from "../../src/routes/tests/audio-takeover/kit"
 import type { TakePhase } from "../../src/routes/tests/audio-takeover/takes"
 
@@ -24,6 +24,12 @@ async function inClick<T>(
 	await page.getByTestId("run").click()
 	return page.evaluate(() => (window as unknown as { __outcome: Promise<T> }).__outcome)
 }
+
+/** How many reruns a phase may spend on clips that WebKit for Linux stalled. A
+ * phase that is not here allows none. On a busy host the first phase needs up to
+ * eight, and the second seldom needs one. A player that stopped the clock in one
+ * play of ten would need about twenty and seven. */
+const RERUNS_ALLOWED: Partial<Record<Phase, number>> = { ended: 10, "locked end": 2 }
 
 const NO_ENCODER = "WebKitGTK headless defines no MediaRecorder."
 
@@ -406,10 +412,16 @@ test.describe("the newest command wins", () => {
 		"failed"
 	]
 	for (const phase of phases) {
-		test(`every short sequence of player commands holds: ${phase}`, async ({ page }) => {
-			test.setTimeout(120_000)
-			const out = await inClick(page, ({ commands }, phase) => commands(phase as Phase), phase)
+		test(`every short sequence of player commands holds: ${phase}`, async ({ page, browserName }) => {
+			test.setTimeout(240_000)
+			const scenario = ({ commands }: TakeoverKit, variant: string) => {
+				const [engine, phase] = variant.split(":")
+				return commands(phase as Phase, engine as Engine)
+			}
+			const { reruns, ...out } = await inClick(page, scenario, `${browserName}:${phase}`)
+			test.info().annotations.push({ type: "reruns", description: String(reruns) })
 			expect(out).toEqual({ ran: 110, wrong: [] })
+			expect(reruns).toBeLessThanOrEqual(RERUNS_ALLOWED[phase] ?? 0)
 		})
 	}
 

@@ -42,6 +42,15 @@ export interface CommandReport {
 	readonly wrong: string[]
 }
 
+/** What a run of the player commands reports. */
+export interface PlayerReport extends CommandReport {
+	/** How many runs were spent on a clock that stood. */
+	readonly reruns: number
+}
+
+/** The browser engine that carries out the commands. */
+export type Engine = "chromium" | "firefox" | "webkit"
+
 /** The position every seek asks for. It sits far from the start, so a clip
  * that plays on for a while still tells the two apart. */
 const SEEK_SECONDS = 30
@@ -54,15 +63,28 @@ const AT_ONCE = 6
 const ENOUGH_WRONG = 5
 
 /** How often a sequence runs again after the engine stalled, and how many
- * fresh elements all sequences share for that. */
+ * fresh elements all sequences share for that. The check that reads the report
+ * allows fewer, so an engine that stalls too often fails it. */
 const RUNS_AGAIN = 3
-const SPARES = 30
+const SPARES = 12
+
+/** How long a sequence that runs only once may take. A busy host can start a
+ * clip in Firefox many seconds late, and no element is faster there. The limit
+ * only bounds a hang. */
+const PATIENT_MS = 60_000
 
 /** What a report says of a clip that should play and never moves. */
 const STANDS = "the clock stands"
 
 /** What a report says when a player never reached its phase. */
 const NO_PHASE = "the phase never came"
+
+/** True where a stalled clip runs again. WebKit for Linux sometimes plays an
+ * ended clip again without moving its clock, or loses its `ended` event, and a
+ * bare element does both as often. No other engine or phase needs a rerun. */
+function mayStall(engine: Engine, phase: Phase): boolean {
+	return engine === "webkit" && (phase === "ended" || phase === "locked end")
+}
 
 /** Every sequence of one or two commands, and the longer ones. */
 function sequences(): Command[][] {
@@ -76,14 +98,15 @@ async function enter(
 	kit: TakeoverKit,
 	phase: Phase,
 	player: AudioPlayer,
-	element: HTMLMediaElement
+	element: HTMLMediaElement,
+	limitMs?: number
 ): Promise<{ first: string; recover?: () => void }> {
-	const metadata = (): Promise<void> => kit.until("the metadata", () => player.duration > 59)
+	const until = (label: string, holds: () => boolean): Promise<void> => kit.until(label, holds, limitMs)
 	if (!phase.startsWith("locked") && phase !== "unlocking") await player.unlock()
 	if (phase === "failed") {
 		const first = kit.media("expired")
 		player.load(first)
-		await kit.until("the failure", () => player.error !== null)
+		await until("the failure", () => player.error !== null)
 		return { first }
 	}
 	if (phase === "recovery" || phase === "locked recovery") {
@@ -94,23 +117,23 @@ async function enter(
 		player.resolveSource = () => fresh
 		const first = kit.media("expired")
 		player.load(first)
-		await kit.until("the recovery", () => player.recoveries === 1)
+		await until("the recovery", () => player.recoveries === 1)
 		return { first, recover }
 	}
 	const first = kit.media("good")
 	player.load(first)
-	await metadata()
+	await until("the metadata", () => player.duration > 59)
 	if (phase === "unlocking") void player.unlock()
 	if (phase === "playing") {
 		await player.play()
-		await kit.until("the clock moves", () => element.currentTime > 0)
+		await until("the clock moves", () => element.currentTime > 0)
 	}
 	if (phase === "ended" || phase === "locked end") {
 		// The user may play the clip with the element's own controls.
 		if (phase === "ended") await player.play()
 		else await element.play()
 		player.seek(59.9)
-		await kit.until("the end", () => element.ended && !player.playing)
+		await until("the end", () => element.ended && !player.playing)
 	}
 	return { first }
 }
@@ -119,18 +142,21 @@ async function enter(
 async function run(
 	kit: TakeoverKit,
 	phase: Phase,
+	engine: Engine,
 	sequence: Command[],
 	element: HTMLMediaElement
 ): Promise<string | null> {
 	const player = new kit.AudioPlayer({ element })
-	const entered = await enter(kit, phase, player, element).catch(() => null)
+	// A sequence that may run again keeps the shorter limit of the kit.
+	const limitMs = mayStall(engine, phase) ? undefined : PATIENT_MS
+	const entered = await enter(kit, phase, player, element, limitMs).catch(() => null)
 	if (!entered) return `${sequence.join(", ")}: ${NO_PHASE}`
 	const { first, recover } = entered
 	const other = kit.media("good")
 
 	/* WebKit for Linux can leave the promise of an element's own play pending
 	 * after a seek, although the clip plays. The player can only wait with it.
-	 * So count those promises, and excuse no other missing answer. */
+	 * So count those promises there, and excuse no other missing answer. */
 	let enginePending = 0
 	const enginePlay = element.play.bind(element)
 	element.play = () => {
@@ -196,7 +222,7 @@ async function run(
 		const answers = plays.map((asked) => asked.answer)
 		const owed = plays.map((asked) => !asked.withdrawn && !asked.dead)
 		const answered = answers.every((answer, at) =>
-			answer === null ? owed[at] && enginePending > 0 : answer === owed[at]
+			answer === null ? engine === "webkit" && owed[at] && enginePending > 0 : answer === owed[at]
 		)
 		const checks: [string, boolean][] = [
 			[`answers ${answers}, not ${owed}`, answered],
@@ -218,11 +244,11 @@ async function run(
 	let left: string[] = []
 	try {
 		const settled = (): boolean => (left = wrong()).length === 0
-		await kit.until("the outcome", settled)
+		await kit.until("the outcome", settled, limitMs)
 		// Nothing that still runs may undo it. A clock can stand for a moment
 		// here, while the engine carries out the seek a new source began with.
 		await new Promise((resolve) => setTimeout(resolve, 50))
-		await kit.until("the same outcome", settled)
+		await kit.until("the same outcome", settled, limitMs)
 	} catch {
 		// The list below names what never came right.
 	}
@@ -243,30 +269,31 @@ function touched(): HTMLMediaElement {
 }
 
 /** Run every sequence in one phase. Call it inside a click. */
-export async function runCommands(kit: TakeoverKit, phase: Phase): Promise<CommandReport> {
+export async function runCommands(kit: TakeoverKit, phase: Phase, engine: Engine): Promise<PlayerReport> {
 	const queue = sequences().map((sequence) => ({ sequence, element: touched() }))
-	const spares = Array.from({ length: SPARES }, touched)
+	const spares = mayStall(engine, phase) ? Array.from({ length: SPARES }, touched) : []
 	const ran = queue.length
+	let reruns = 0
 	const wrong: string[] = []
 	const work = async (): Promise<void> => {
 		for (let next = queue.shift(); next; next = queue.shift()) {
 			const { sequence, element } = next
 			const stalls = [STANDS, NO_PHASE].map((what) => `${sequence.join(", ")}: ${what}`)
-			let found = await run(kit, phase, sequence, element)
-			/* WebKit for Linux plays about one clip in fifty again without moving
-			 * its clock, and a bare element does it as often. So a clock that
-			 * stands with all else right runs again on a fresh element, and so
-			 * does a phase that never came. A fault of the player shows up in
-			 * every run. */
+			let found = await run(kit, phase, engine, sequence, element)
+			/* A clock that stands with all else right runs again on a fresh
+			 * element, and so does a phase that never came. An intermittent fault
+			 * of the player could look the same, so the report counts every
+			 * rerun and the check bounds the count. */
 			for (let again = 0; again < RUNS_AGAIN && found && stalls.includes(found); again += 1) {
 				const spare = spares.pop()
 				if (!spare) break
-				found = await run(kit, phase, sequence, spare)
+				reruns += 1
+				found = await run(kit, phase, engine, sequence, spare)
 			}
 			if (found) wrong.push(found)
 			if (wrong.length >= ENOUGH_WRONG) return
 		}
 	}
 	await Promise.all(Array.from({ length: AT_ONCE }, work))
-	return { ran, wrong }
+	return { ran, wrong, reruns }
 }
