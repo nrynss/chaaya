@@ -324,6 +324,63 @@ test.describe("a command during the unlock", () => {
 	})
 })
 
+test.describe("media the caller puts on its own element", () => {
+	for (const kind of ["address", "stream"] as const) {
+		test(`the player follows and drives it after the unlock: ${kind}`, async ({ page }) => {
+			const out = await inClick(
+				page,
+				async ({ AudioPlayer, media, until }, kind) => {
+					const element = document.createElement("audio")
+					const player = new AudioPlayer({ element })
+					await player.unlock()
+					if (kind === "stream") {
+						const context = new AudioContext()
+						const tone = context.createOscillator()
+						const sink = context.createMediaStreamDestination()
+						tone.connect(sink)
+						tone.start()
+						element.srcObject = sink.stream
+					} else {
+						const answer = await fetch(media("good"))
+						element.src = URL.createObjectURL(await answer.blob())
+					}
+					await element.play()
+					await until("the player follows", () => player.playing && player.currentTime > 0)
+					let sought = true
+					if (kind === "address") {
+						player.seek(30)
+						await until("the seek", () => !element.seeking)
+						sought = element.currentTime >= 30 && player.currentTime >= 30
+					}
+					// WebKit for Linux may start a young stream again by itself, even on
+					// a bare element. So read the pause at once, and any word of it.
+					let stopped = false
+					player.subscribe(() => (stopped ||= !player.playing))
+					player.pause()
+					const paused = element.paused
+					await until("the pause", () => stopped)
+					return { sought, paused, source: player.source }
+				},
+				kind
+			)
+			expect(out).toEqual({ sought: true, paused: true, source: null })
+		})
+	}
+
+	test("a broken address is reported", async ({ page }) => {
+		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
+			const element = document.createElement("audio")
+			const player = new AudioPlayer({ element })
+			await player.unlock()
+			element.src = media("expired")
+			element.play().catch(() => undefined)
+			await until("the failure", () => player.error !== null)
+			return { failure: player.error?.failure, playing: player.playing }
+		})
+		expect(out).toEqual({ failure: "network", playing: false })
+	})
+})
+
 test.describe("the newest command wins", () => {
 	const phases: Phase[] = [
 		"locked",

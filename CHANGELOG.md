@@ -65,6 +65,9 @@ this release.
 - `play()` answers false at once on a source that failed for good. After a lost
   transfer it used to stay pending forever in Chromium and Firefox. Load the
   source again to retry it.
+- A refused request for an address the caller put on its own element after
+  `unlock()` reports `network` and can recover. `AudioPlayer` used to check the
+  silent clip in its place, so it reported `decode`.
 - The upload client and the peaks worker client run in a browser without
   `Promise.withResolvers`, such as Safari before 17.4, Chrome before 119, and
   Firefox before 121.

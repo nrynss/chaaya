@@ -27,6 +27,7 @@ class FakeElement extends EventTarget {
 	/** Every source it was given. */
 	readonly given: string[] = []
 	#src = ""
+	#srcObject: object | null = null
 	#pending: PromiseWithResolvers<void>[] = []
 	#queue: string[] = []
 
@@ -36,6 +37,14 @@ class FakeElement extends EventTarget {
 	set src(value: string) {
 		this.#src = value
 		this.given.push(value)
+		this.load()
+	}
+	/** A stream leaves the address in place and plays instead of it. */
+	get srcObject(): object | null {
+		return this.#srcObject
+	}
+	set srcObject(value: object | null) {
+		this.#srcObject = value
 		this.load()
 	}
 	load(): void {
@@ -782,6 +791,41 @@ describe("commands while a play unlocks", () => {
 		element.muted = false
 		await open()
 		expect(element.muted).toBe(false)
+	})
+})
+
+describe("media the caller puts on its own element", () => {
+	const media = { "an address": { src: OTHER }, "a stream": { srcObject: {} } }
+
+	for (const [kind, given] of Object.entries(media)) {
+		it(`follows and drives ${kind} set after the unlock`, async () => {
+			const { player, element } = await build()
+			Object.assign(element, given)
+			await element.play()
+			element.currentTime = 4
+			element.deliver()
+			element.fire("timeupdate")
+			expect([player.playing, player.currentTime]).toEqual([true, 4])
+			player.seek(30)
+			expect([element.currentTime, player.currentTime]).toEqual([30, 30])
+			player.pause()
+			element.deliver()
+			expect([element.paused, player.playing]).toEqual([true, false])
+		})
+	}
+
+	it("reports a failure of an address, and plays the next source", async () => {
+		const { player, element } = await build()
+		player.resolveSource = null
+		element.src = OTHER
+		await element.play()
+		element.deliver()
+		element.fail(2)
+		element.deliver()
+		await settle()
+		expect([player.playing, player.error?.failure]).toEqual([false, "network"])
+		expect(await player.play(FIRST)).toBe(true)
+		expect([player.error, element.src]).toEqual([null, FIRST])
 	})
 })
 

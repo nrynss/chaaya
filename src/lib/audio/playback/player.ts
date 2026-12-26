@@ -261,10 +261,11 @@ export class AudioPlayer extends Notifier {
 
 	/** Seek to a position in seconds. */
 	seek(seconds: number): void {
-		if (!this.#element || this.source === null) return
+		const media = this.#media
+		// The clip alone has no position to move and no source to hold one for.
+		if (!this.#element || (!media && this.source === null)) return
 		// An element throws on this too, and a held position must never do so later.
 		if (!Number.isFinite(seconds)) throw new TypeError("A seek needs a finite number.")
-		const media = this.#media
 		if (!media || this.#position !== null) this.#position = seconds
 		if (media) media.currentTime = seconds
 		this.#write({ currentTime: media ? media.currentTime : seconds })
@@ -484,9 +485,12 @@ export class AudioPlayer extends Notifier {
 
 	/** The element, or null while it holds the silent clip. The clip stays
 	 * until a source replaces it, which a recovery may delay past the prime.
-	 * Its events and its position say nothing about the caller's source. */
+	 * Its events and its position say nothing about the caller's source. A
+	 * stream or an address the caller puts on the element replaces the clip
+	 * too. A stream leaves the clip's address in place but plays instead. */
 	get #media(): HTMLMediaElement | null {
-		return this.#element?.src === silentClip ? null : this.#element
+		const element = this.#element
+		return element?.src === silentClip && !element.srcObject ? null : element
 	}
 
 	/** Where the element would play on from. A clip that played to its end
@@ -556,7 +560,8 @@ export class AudioPlayer extends Notifier {
 	#onError = (): void => {
 		const element = this.#media
 		const media = element?.error
-		const source = this.source
+		// An address the caller put on the element fails like a loaded one.
+		const source = this.source ?? element?.src
 		/* An error that lands on an element which still plays needs one
 		 * question first: did the source die, or only the sink? The element
 		 * state cannot answer it, because a fatal fault in bytes the browser
