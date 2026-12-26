@@ -53,6 +53,9 @@ const AT_ONCE = 6
 /** A broken player fails many sequences, and each one waits. A few name it. */
 const ENOUGH_WRONG = 5
 
+/** What a report says of a clip that should play and never moves. */
+const STANDS = "the clock stands"
+
 /** Every sequence of one or two commands, and the longer ones. */
 function sequences(): Command[][] {
 	const pairs = COMMANDS.flatMap((first) => [[first], ...COMMANDS.map((second) => [first, second])])
@@ -196,7 +199,7 @@ async function run(
 				[`playing says ${player.playing}`, player.playing === want.playing],
 				[`the element at ${element.currentTime}, not ${want.at}`, near(element.currentTime)],
 				[`published at ${player.currentTime}, not ${want.at}`, near(player.currentTime)],
-				["the clock stands", !want.playing || element.currentTime > want.at],
+				[STANDS, !want.playing || element.currentTime > want.at],
 				[`refused with ${player.lastPlayError?.name}`, phase === "failed" || player.lastPlayError === null]
 			)
 		}
@@ -231,12 +234,23 @@ function touched(): HTMLMediaElement {
 
 /** Run every sequence in one phase. Call it inside a click. */
 export async function runCommands(kit: TakeoverKit, phase: Phase): Promise<CommandReport> {
-	const queue = sequences().map((sequence) => ({ sequence, element: touched() }))
+	const queue = sequences().map((sequence) => ({
+		sequence,
+		element: touched(),
+		spare: touched()
+	}))
 	const ran = queue.length
 	const wrong: string[] = []
 	const work = async (): Promise<void> => {
 		for (let next = queue.shift(); next; next = queue.shift()) {
-			const found = await run(kit, phase, next.sequence, next.element)
+			let found = await run(kit, phase, next.sequence, next.element)
+			/* WebKit for Linux now and then plays an ended clip again without
+			 * moving its clock, and a bare element does it too. So a clock that
+			 * stands with all else right gets one more run. A fault of the
+			 * player shows up in both. */
+			if (found === `${next.sequence.join(", ")}: ${STANDS}`) {
+				found = await run(kit, phase, next.sequence, next.spare)
+			}
 			if (found) wrong.push(found)
 			if (wrong.length >= ENOUGH_WRONG) return
 		}
