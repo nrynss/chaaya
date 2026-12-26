@@ -24,6 +24,8 @@ class FakeElement extends EventTarget {
 	hold = false
 	/** Every source that a play reached. */
 	readonly played: string[] = []
+	/** Every source it was given. */
+	readonly given: string[] = []
 	#src = ""
 	#pending: PromiseWithResolvers<void>[] = []
 	#queue: string[] = []
@@ -33,6 +35,7 @@ class FakeElement extends EventTarget {
 	}
 	set src(value: string) {
 		this.#src = value
+		this.given.push(value)
 		this.load()
 	}
 	load(): void {
@@ -578,6 +581,11 @@ for (const gesture of ["first", "later"] as const) {
 				return [first, player.play()]
 			})
 			expect([answers, element.src]).toEqual([[false, true], FIRST])
+		})
+
+		it("asks for the address of a play once", async () => {
+			const { element } = await issue((player) => [player.play(FIRST)])
+			expect(element.given.filter((source) => source === FIRST)).toEqual([FIRST])
 		})
 
 		it("yields to a listener that loads another source under the play", async () => {

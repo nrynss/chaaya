@@ -1,5 +1,7 @@
 import { AudioRecorder } from "$lib/audio/capture"
 import { AudioPlayer } from "$lib/audio/playback/player"
+import { runCommands, type CommandReport, type Phase } from "./commands"
+import { runTakes, type TakePhase } from "./takes"
 import {
 	installGeneratedMicrophone,
 	type GeneratedMicrophone
@@ -21,6 +23,10 @@ export interface TakeoverKit {
 	until(label: string, holds: () => boolean): Promise<void>
 	/** Wait until the context has rendered this many more seconds. */
 	render(context: AudioContext, seconds: number): Promise<void>
+	/** Run every command sequence against a player in the named phase. */
+	commands(phase: Phase): Promise<CommandReport>
+	/** Run every command sequence against a recorder in the named phase. */
+	takes(mode: "pcm" | "compressed", phase: TakePhase): Promise<CommandReport>
 }
 
 let visits = 0
@@ -51,5 +57,7 @@ export const kit: TakeoverKit = {
 	render: (context, seconds) => {
 		const end = context.currentTime + seconds
 		return until(`${seconds} rendered seconds`, () => context.currentTime >= end)
-	}
+	},
+	commands: (phase) => runCommands(kit, phase),
+	takes: (mode, phase) => runTakes(kit, mode, phase)
 }

@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
+import type { Phase } from "../../src/routes/tests/audio-takeover/commands"
 import type { TakeoverKit } from "../../src/routes/tests/audio-takeover/kit"
+import type { TakePhase } from "../../src/routes/tests/audio-takeover/takes"
 
 /* Each check here issues a second command while the first still waits on the
  * browser. A fake cannot settle what an engine does then, so every scenario
@@ -319,6 +321,81 @@ test.describe("a command during the unlock", () => {
 			return { answer, from: Math.floor(element.currentTime / 10) }
 		})
 		expect(out).toEqual({ answer: true, from: 3 })
+	})
+})
+
+test.describe("the newest command wins", () => {
+	const phases: Phase[] = [
+		"locked",
+		"unlocking",
+		"unlocked",
+		"playing",
+		"locked recovery",
+		"recovery",
+		"ended",
+		"locked end",
+		"failed"
+	]
+	for (const phase of phases) {
+		test(`every short sequence of player commands holds: ${phase}`, async ({ page }) => {
+			test.setTimeout(120_000)
+			const out = await inClick(page, ({ commands }, phase) => commands(phase as Phase), phase)
+			expect(out).toEqual({ ran: 110, wrong: [] })
+		})
+	}
+
+	for (const mode of ["pcm", "compressed"] as const) {
+		for (const phase of ["idle", "requesting", "recording", "stopping", "stopped"] satisfies TakePhase[]) {
+			test(`every short sequence of ${mode} recorder commands holds: ${phase}`, async ({ page, browserName }) => {
+				test.skip(browserName === "webkit" && mode === "compressed", NO_ENCODER)
+				test.setTimeout(120_000)
+				const scenario =
+					mode === "pcm"
+						? ({ takes }: TakeoverKit, phase: string) => takes("pcm", phase as TakePhase)
+						: ({ takes }: TakeoverKit, phase: string) => takes("compressed", phase as TakePhase)
+				expect(await inClick(page, scenario, phase)).toEqual({ ran: 39, wrong: [] })
+			})
+		}
+	}
+
+	test("a seek asked of one source never moves the next", async ({ page }) => {
+		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
+			const element = document.createElement("audio")
+			const player = new AudioPlayer({ element })
+			await player.unlock()
+			player.load(media("held"))
+			player.seek(30)
+			const answer = await player.play(media("good"))
+			await until("the clock moves", () => element.currentTime > 0)
+			return { answer, early: element.currentTime < 20 }
+		})
+		expect(out).toEqual({ answer: true, early: true })
+	})
+
+	test("a seek between the unlock and the fresh source keeps the play", async ({ page }) => {
+		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
+			const element = document.createElement("audio")
+			let recover = (): void => undefined
+			const fresh = new Promise<string>((resolve) => (recover = () => resolve(media("good"))))
+			const player = new AudioPlayer({ element, resolveSource: () => fresh })
+			player.load(media("expired"))
+			await until("a recovery", () => player.recoveries === 1)
+			const heard: string[] = []
+			player.subscribe(() => heard.push(`${player.playing} ${player.currentTime} ${player.duration}`))
+			const play = player.play()
+			await player.unlock()
+			// The element still holds the clip that unlocked it, and stays idle.
+			const ended = new Promise((resolve) => element.addEventListener("ended", resolve))
+			player.seek(30)
+			const shown = player.currentTime
+			await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 300))])
+			const kept = player.currentTime
+			recover()
+			const answer = await play
+			await until("the clock moves", () => element.currentTime > 30)
+			return { shown, kept, answer, paused: element.paused, first: heard[0] }
+		})
+		expect(out).toEqual({ shown: 30, kept: 30, answer: true, paused: false, first: "false 30 0" })
 	})
 })
 
