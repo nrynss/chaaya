@@ -502,6 +502,8 @@ export class AudioPlayer extends Notifier {
 	#readClock = (): void => {
 		const element = this.#media
 		if (element) this.#write({ currentTime: element.currentTime })
+		// The caller took its stream off again, so nothing holds a position.
+		else if (this.source === null && !this.#unlocking && !this.#recovery) this.#write({ currentTime: 0 })
 	}
 
 	#readTimeline = (): void => {
@@ -560,7 +562,8 @@ export class AudioPlayer extends Notifier {
 	#onError = (): void => {
 		const element = this.#media
 		const media = element?.error
-		// An address the caller put on the element fails like a loaded one.
+		// With no source of its own, the player answers for the address the
+		// caller put on the element.
 		const source = this.source ?? element?.src
 		/* An error that lands on an element which still plays needs one
 		 * question first: did the source die, or only the sink? The element

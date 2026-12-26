@@ -825,6 +825,17 @@ describe("media the caller puts on its own element", () => {
 		})
 	}
 
+	it("goes back to the start when the caller takes its stream off", async () => {
+		const { player, element } = await build()
+		element.srcObject = {}
+		element.currentTime = 4
+		element.fire("timeupdate")
+		expect(player.currentTime).toBe(4)
+		element.srcObject = null
+		element.fire("timeupdate")
+		expect(player.currentTime).toBe(0)
+	})
+
 	it("reports a failure of an address, and plays the next source", async () => {
 		const { player, element } = await build()
 		player.resolveSource = null

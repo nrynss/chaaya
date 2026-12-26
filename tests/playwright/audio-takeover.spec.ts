@@ -385,6 +385,28 @@ test.describe("media the caller puts on its own element", () => {
 		})
 	}
 
+	test("the position goes back to the start with the stream", async ({ page, browserName }) => {
+		test.skip(browserName === "firefox", "Firefox fires no timeupdate when a stream goes.")
+		const out = await inClick(page, async ({ AudioPlayer, until }) => {
+			const element = document.createElement("audio")
+			const player = new AudioPlayer({ element })
+			await player.unlock()
+			const context = new AudioContext()
+			const tone = context.createOscillator()
+			const sink = context.createMediaStreamDestination()
+			tone.connect(sink)
+			tone.start()
+			element.srcObject = sink.stream
+			await element.play()
+			await until("the clock moves", () => player.currentTime > 0.2)
+			player.pause()
+			element.srcObject = null
+			await until("the start", () => player.currentTime === 0)
+			return element.currentTime
+		})
+		expect(out).toBe(0)
+	})
+
 	test("a broken address is reported", async ({ page }) => {
 		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
 			const element = document.createElement("audio")
