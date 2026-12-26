@@ -308,6 +308,18 @@ test.describe("a command during the unlock", () => {
 		expect(out).toEqual({ answer: false, other: true, paused: true })
 	})
 
+	test("an address that names its own start plays from there", async ({ page }) => {
+		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
+			const element = document.createElement("audio")
+			const player = new AudioPlayer({ element })
+			player.load(`${media("good")}#t=10`)
+			const answer = await player.play()
+			await until("the clock moves", () => !element.seeking && element.currentTime % 10 > 0.2)
+			return { answer, from: Math.floor(element.currentTime / 10) }
+		})
+		expect(out).toEqual({ answer: true, from: 1 })
+	})
+
 	test("a seek made before the first play is where it starts", async ({ page }) => {
 		const out = await inClick(page, async ({ AudioPlayer, media, until }) => {
 			const element = document.createElement("audio")

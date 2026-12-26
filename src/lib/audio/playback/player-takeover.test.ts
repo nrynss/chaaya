@@ -773,6 +773,17 @@ describe("commands while a play unlocks", () => {
 		expect([heard.mock.calls.length, element.currentTime]).toEqual([0, 0.001])
 	})
 
+	it("keeps the start that an address names", async () => {
+		const { element, player, open } = locked()
+		player.load(`${FIRST}#t=10`)
+		const play = watch(player.play())
+		await open()
+		// The engine moves to the named start once it has the metadata.
+		element.currentTime = 10
+		element.fire("loadedmetadata")
+		expect([play.answer, element.currentTime]).toEqual([true, 10])
+	})
+
 	it("starts a clip that already ended from its beginning", async () => {
 		const { element, player, open } = locked()
 		player.load(FIRST)
